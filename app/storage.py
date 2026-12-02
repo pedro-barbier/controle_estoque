@@ -393,7 +393,8 @@ def listar_entradas():
     ensure_files()
     conn = db.get_connection()
     rows = conn.execute(
-        "SELECT uuid, data_hora, codigo_barras, nome, quantidade, usuario, origem_entrada, cliente FROM entradas"
+        "SELECT uuid, data_hora, codigo_barras, nome, quantidade, usuario, origem_entrada, cliente, alterado_por "
+        "FROM entradas"
     ).fetchall()
     return [
         {
@@ -405,6 +406,7 @@ def listar_entradas():
             "usuario": row["usuario"],
             "origem_entrada": row["origem_entrada"],
             "cliente": row["cliente"],
+            "alterado_por": row["alterado_por"],
         }
         for row in rows
     ]
@@ -414,7 +416,8 @@ def listar_saidas():
     ensure_files()
     conn = db.get_connection()
     rows = conn.execute(
-        "SELECT uuid, data_hora, codigo_barras, nome, quantidade, cliente, data_entrega, usuario FROM saidas"
+        "SELECT uuid, data_hora, codigo_barras, nome, quantidade, cliente, data_entrega, usuario, alterado_por "
+        "FROM saidas"
     ).fetchall()
     return [
         {
@@ -426,13 +429,24 @@ def listar_saidas():
             "cliente": row["cliente"],
             "data_entrega": row["data_entrega"],
             "usuario": row["usuario"],
+            "alterado_por": row["alterado_por"],
         }
         for row in rows
     ]
 
 
+def descrever_autor(usuario, alterado_por):
+    """Texto da coluna Usuário: o autor original e, se o registro foi alterado
+    por um administrador, o último que alterou entre colchetes ("Ana [Pedro]")."""
+    return f"{usuario} [{alterado_por}]" if alterado_por else usuario
+
+
 def listar_movimentos():
-    """Une entradas e saídas em uma única lista, mais recente primeiro."""
+    """Une entradas e saídas em uma única lista, mais recente primeiro.
+
+    "usuario" é o texto de exibição (ver `descrever_autor`); o autor original
+    fica em "usuario_original" e o último admin que alterou em "alterado_por".
+    """
     movimentos = []
     for item in listar_entradas():
         movimentos.append({
@@ -445,7 +459,9 @@ def listar_movimentos():
             "quantidade": item["quantidade"],
             "cliente": item["cliente"],
             "data_entrega": "",
-            "usuario": item.get("usuario", ""),
+            "usuario": descrever_autor(item["usuario"], item["alterado_por"]),
+            "usuario_original": item["usuario"],
+            "alterado_por": item["alterado_por"],
         })
     for item in listar_saidas():
         movimentos.append({
@@ -458,13 +474,58 @@ def listar_movimentos():
             "quantidade": item["quantidade"],
             "cliente": item["cliente"],
             "data_entrega": item["data_entrega"],
-            "usuario": item.get("usuario", ""),
+            "usuario": descrever_autor(item["usuario"], item["alterado_por"]),
+            "usuario_original": item["usuario"],
+            "alterado_por": item["alterado_por"],
         })
+    # sort é estável: registros com o mesmo data_hora mantêm a ordem do banco
+    # (id), então alterar um registro não o tira da posição na lista.
     movimentos.sort(key=lambda m: m["data_hora"], reverse=True)
     return movimentos
 
 
 _TABELA_POR_TIPO = {"entrada": "entradas", "saida": "saidas"}
+
+
+@_com_lock_sincronizacao
+def alterar_movimento(tipo, uuid, codigo_barras, nome, quantidade, cliente, data_entrega, admin):
+    """Altera produto (código e nome), quantidade, cliente e, numa saída, a
+    data de entrega de uma entrada/saída. Retorna True se o registro existia.
+
+    data_hora e o autor original (`usuario`) são preservados — o registro
+    continua na mesma posição da lista; `alterado_por` passa a ser `admin`
+    (sobrescrevendo um admin anterior). Numa entrada, o cliente só é gravado
+    se a origem for Retorno/Troca, como em `registrar_entrada`.
+
+    Numa secundária, o registro volta a ficar pendente de envio
+    (sincronizado=0) e vai no próximo push; a principal aplica a versão com
+    alterado_em mais recente (ver `registrar_movimentos_recebidos`).
+    """
+    ensure_files()
+    tabela = _TABELA_POR_TIPO[tipo]
+    conn = db.get_connection()
+    atual = conn.execute(f"SELECT * FROM {tabela} WHERE uuid = ?", (uuid,)).fetchone()
+    if atual is None:
+        return False
+    if tipo == "entrada" and atual["origem_entrada"] not in ORIGENS_COM_CLIENTE:
+        cliente = ""
+    secundaria = sync_config.carregar()["papel"] == sync_config.PAPEL_SECUNDARIA
+    sincronizado = 0 if secundaria else atual["sincronizado"]
+    agora = _timestamp_atual()
+    if tipo == "entrada":
+        conn.execute(
+            "UPDATE entradas SET codigo_barras = ?, nome = ?, quantidade = ?, cliente = ?, "
+            "alterado_por = ?, alterado_em = ?, sincronizado = ? WHERE uuid = ?",
+            (codigo_barras, nome, int(quantidade), cliente, admin, agora, sincronizado, uuid),
+        )
+    else:
+        conn.execute(
+            "UPDATE saidas SET codigo_barras = ?, nome = ?, quantidade = ?, cliente = ?, data_entrega = ?, "
+            "alterado_por = ?, alterado_em = ?, sincronizado = ? WHERE uuid = ?",
+            (codigo_barras, nome, int(quantidade), cliente, data_entrega, admin, agora, sincronizado, uuid),
+        )
+    conn.commit()
+    return True
 
 
 @_com_lock_sincronizacao
@@ -539,6 +600,8 @@ def _entrada_row_to_sync_dict(row):
         "origem": row["origem"],
         "origem_entrada": row["origem_entrada"],
         "cliente": row["cliente"],
+        "alterado_por": row["alterado_por"],
+        "alterado_em": row["alterado_em"],
     }
 
 
@@ -553,6 +616,8 @@ def _saida_row_to_sync_dict(row):
         "data_entrega": row["data_entrega"],
         "usuario": row["usuario"],
         "origem": row["origem"],
+        "alterado_por": row["alterado_por"],
+        "alterado_em": row["alterado_em"],
     }
 
 
@@ -599,6 +664,8 @@ def movimentos_pendentes():
 
     Exclusões de entradas/saídas feitas localmente por um administrador vão
     em "exclusoes" (ver `excluir_movimentos` e `aplicar_exclusoes_recebidas`).
+    Alterações feitas por um administrador vão junto com as entradas/saídas
+    pendentes: `alterar_movimento` marca o registro como não sincronizado.
     """
     ensure_files()
     conn = db.get_connection()
@@ -679,6 +746,12 @@ def registrar_movimentos_recebidos(entradas, saidas):
     depois do envio mas antes da secundária terminar de processar a resposta).
     Uma movimentação já excluída por um administrador também é ignorada, para
     que um reenvio desses não traga de volta um registro excluído.
+
+    Um uuid já conhecido que chega com alterado_em mais recente que o local é
+    uma alteração feita por um administrador na secundária: os campos
+    alteráveis (ver `alterar_movimento`) são atualizados no lugar (UPDATE, não
+    DELETE+INSERT), preservando o id e, com ele, a posição na lista. Entre duas
+    alterações do mesmo registro, vale a mais recente.
     """
     ensure_files()
     conn = db.get_connection()
@@ -691,19 +764,35 @@ def registrar_movimentos_recebidos(entradas, saidas):
         conn.execute(
             "INSERT OR IGNORE INTO entradas "
             "(uuid, data_hora, codigo_barras, nome, quantidade, usuario, origem, sincronizado, "
-            "origem_entrada, cliente) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+            "origem_entrada, cliente, alterado_por, alterado_em) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
             (item["uuid"], item["data_hora"], item["codigo_barras"], item["nome"],
              int(item["quantidade"]), item["usuario"], item.get("origem", ""),
-             item.get("origem_entrada", ""), item.get("cliente", "")),
+             item.get("origem_entrada", ""), item.get("cliente", ""),
+             item.get("alterado_por", ""), item.get("alterado_em", "")),
+        )
+        conn.execute(
+            "UPDATE entradas SET codigo_barras = ?, nome = ?, quantidade = ?, cliente = ?, "
+            "alterado_por = ?, alterado_em = ? WHERE uuid = ? AND alterado_em < ?",
+            (item["codigo_barras"], item["nome"], int(item["quantidade"]), item.get("cliente", ""),
+             item.get("alterado_por", ""), item.get("alterado_em", ""), item["uuid"], item.get("alterado_em", "")),
         )
     for item in saidas:
         conn.execute(
             "INSERT OR IGNORE INTO saidas "
-            "(uuid, data_hora, codigo_barras, nome, quantidade, cliente, data_entrega, usuario, origem, sincronizado) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+            "(uuid, data_hora, codigo_barras, nome, quantidade, cliente, data_entrega, usuario, origem, sincronizado, "
+            "alterado_por, alterado_em) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
             (item["uuid"], item["data_hora"], item["codigo_barras"], item["nome"], int(item["quantidade"]),
-             item.get("cliente", ""), item.get("data_entrega", ""), item["usuario"], item.get("origem", "")),
+             item.get("cliente", ""), item.get("data_entrega", ""), item["usuario"], item.get("origem", ""),
+             item.get("alterado_por", ""), item.get("alterado_em", "")),
+        )
+        conn.execute(
+            "UPDATE saidas SET codigo_barras = ?, nome = ?, quantidade = ?, cliente = ?, data_entrega = ?, "
+            "alterado_por = ?, alterado_em = ? WHERE uuid = ? AND alterado_em < ?",
+            (item["codigo_barras"], item["nome"], int(item["quantidade"]), item.get("cliente", ""),
+             item.get("data_entrega", ""), item.get("alterado_por", ""), item.get("alterado_em", ""),
+             item["uuid"], item.get("alterado_em", "")),
         )
     conn.commit()
     depois_entradas = conn.execute("SELECT COUNT(*) FROM entradas").fetchone()[0]
@@ -760,20 +849,23 @@ def aplicar_dados_sincronizados(dados):
             conn.execute(
                 "INSERT INTO entradas "
                 "(uuid, data_hora, codigo_barras, nome, quantidade, usuario, origem, sincronizado, "
-                "origem_entrada, cliente) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+                "origem_entrada, cliente, alterado_por, alterado_em) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)",
                 (e["uuid"], e["data_hora"], e["codigo_barras"], e["nome"], e["quantidade"], e["usuario"],
-                 e.get("origem", ""), e.get("origem_entrada", ""), e.get("cliente", "")),
+                 e.get("origem", ""), e.get("origem_entrada", ""), e.get("cliente", ""),
+                 e.get("alterado_por", ""), e.get("alterado_em", "")),
             )
 
         conn.execute("DELETE FROM saidas")
         for s in dados.get("saidas", []):
             conn.execute(
                 "INSERT INTO saidas "
-                "(uuid, data_hora, codigo_barras, nome, quantidade, cliente, data_entrega, usuario, origem, sincronizado) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                "(uuid, data_hora, codigo_barras, nome, quantidade, cliente, data_entrega, usuario, origem, sincronizado, "
+                "alterado_por, alterado_em) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
                 (s["uuid"], s["data_hora"], s["codigo_barras"], s["nome"], s["quantidade"], s["cliente"],
-                 s["data_entrega"], s["usuario"], s.get("origem", "")),
+                 s["data_entrega"], s["usuario"], s.get("origem", ""),
+                 s.get("alterado_por", ""), s.get("alterado_em", "")),
             )
 
         # As exclusões pendentes já foram enviadas no push que precede esta chamada.

@@ -67,7 +67,9 @@ CREATE TABLE entradas (
     origem        TEXT NOT NULL DEFAULT '',
     sincronizado  INTEGER NOT NULL DEFAULT 1,
     origem_entrada TEXT NOT NULL DEFAULT '',
-    cliente       TEXT NOT NULL DEFAULT ''
+    cliente       TEXT NOT NULL DEFAULT '',
+    alterado_por  TEXT NOT NULL DEFAULT '',
+    alterado_em   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX idx_entradas_data_hora     ON entradas(data_hora);
 CREATE INDEX idx_entradas_codigo_barras ON entradas(codigo_barras);
@@ -84,7 +86,9 @@ CREATE TABLE saidas (
     data_entrega  TEXT NOT NULL DEFAULT '',
     usuario       TEXT NOT NULL,
     origem        TEXT NOT NULL DEFAULT '',
-    sincronizado  INTEGER NOT NULL DEFAULT 1
+    sincronizado  INTEGER NOT NULL DEFAULT 1,
+    alterado_por  TEXT NOT NULL DEFAULT '',
+    alterado_em   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX idx_saidas_data_hora     ON saidas(data_hora);
 CREATE INDEX idx_saidas_codigo_barras ON saidas(codigo_barras);
@@ -113,10 +117,10 @@ CREATE TABLE movimentos_excluidos (
     sincronizado INTEGER NOT NULL DEFAULT 1
 );
 
-PRAGMA user_version = 6;
+PRAGMA user_version = 7;
 """
 
-SCHEMA_VERSION_ATUAL = 6
+SCHEMA_VERSION_ATUAL = 7
 
 _local = threading.local()
 
@@ -410,6 +414,27 @@ def _migrar_v5_para_v6(conn):
     conn.commit()
 
 
+def _migrar_v6_para_v7(conn):
+    """Adiciona alterado_por/alterado_em a entradas e saidas, suporte à
+    alteração de registros por administradores na visualização de estoque
+    (controle_estoque-052).
+
+    `usuario` continua guardando o autor original do registro; `alterado_por`
+    guarda o último administrador que o alterou (exibido como
+    "Autor [Admin]"). `alterado_em` decide, na principal, qual versão de um
+    registro vale quando uma secundária envia uma alteração (a mais recente
+    vence, ver `storage.registrar_movimentos_recebidos`). Registros nunca
+    alterados ficam com os dois campos vazios."""
+    for tabela in ("entradas", "saidas"):
+        colunas = {row["name"] for row in conn.execute(f"PRAGMA table_info({tabela})")}
+        if "alterado_por" not in colunas:
+            conn.execute(f"ALTER TABLE {tabela} ADD COLUMN alterado_por TEXT NOT NULL DEFAULT ''")
+        if "alterado_em" not in colunas:
+            conn.execute(f"ALTER TABLE {tabela} ADD COLUMN alterado_em TEXT NOT NULL DEFAULT ''")
+    conn.execute("PRAGMA user_version = 7")
+    conn.commit()
+
+
 def _migrar_schema(conn):
     versao = conn.execute("PRAGMA user_version").fetchone()[0]
     if versao < 2:
@@ -426,6 +451,9 @@ def _migrar_schema(conn):
         versao = 5
     if versao < 6:
         _migrar_v5_para_v6(conn)
+        versao = 6
+    if versao < 7:
+        _migrar_v6_para_v7(conn)
 
 
 def ensure_db():

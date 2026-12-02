@@ -6,6 +6,7 @@ from tkinter import filedialog, messagebox, ttk
 from openpyxl import Workbook
 
 from app import storage
+from app.ui.alterar_movimento_dialog import COR_ALTERAR, COR_ALTERAR_ATIVO, AlterarMovimentoDialog
 from app.ui.confirmar_exclusao_dialog import ConfirmarExclusaoDialog
 from app.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra
 
@@ -95,6 +96,10 @@ class VisualizarEstoqueFrame(tk.Frame):
         tk.Button(
             btn_filtro_frame, text="Exportar para Excel", command=self.exportar_excel,
             fg="white", bg="#1e8449", activeforeground="white", activebackground="#186a3b",
+        ).pack(side="left", padx=5)
+        tk.Button(
+            btn_filtro_frame, text="Alterar", command=self.on_alterar_selecionado,
+            fg="black", bg=COR_ALTERAR, activeforeground="black", activebackground=COR_ALTERAR_ATIVO,
         ).pack(side="left", padx=5)
         tk.Button(
             btn_filtro_frame, text="Excluir Selecionados", command=self.on_excluir_selecionados,
@@ -291,6 +296,64 @@ class VisualizarEstoqueFrame(tk.Frame):
         excluidos = storage.excluir_movimentos(selecionados, self.controller.usuario_logado)
         self.aplicar_filtros()
         messagebox.showinfo("Exclusão", f"{excluidos} registro(s) excluído(s) do estoque.")
+
+    def on_alterar_selecionado(self):
+        if self.quantidades_reais_var.get():
+            messagebox.showerror(
+                "Alteração",
+                "A alteração só está disponível na lista de entradas e saídas.\n"
+                "Desmarque \"Quantidades reais\" para selecionar o registro.",
+            )
+            return
+
+        selecionados = [self.movimentos_por_item[i] for i in self.tree.selection() if i in self.movimentos_por_item]
+        if len(selecionados) != 1:
+            motivo = "Nenhum registro selecionado." if not selecionados else (
+                f"{len(selecionados)} registros selecionados."
+            )
+            messagebox.showerror(
+                "Alteração",
+                f"{motivo}\nSelecione apenas um registro para alterar.",
+            )
+            return
+
+        if not self.controller.require_login():
+            return
+        if not self.controller.usuario_e_admin():
+            messagebox.showerror("Acesso negado", "Apenas administradores podem alterar registros do estoque.")
+            return
+
+        movimento = selecionados[0]
+        dialog = AlterarMovimentoDialog(self.controller, movimento)
+        self.wait_window(dialog)
+        if dialog.sem_alteracoes:
+            messagebox.showinfo("Alteração", "Nenhum dado foi alterado.")
+            return
+        if dialog.resultado is None:
+            return
+
+        alterado = storage.alterar_movimento(
+            movimento["tipo"], movimento["uuid"], admin=self.controller.usuario_logado, **dialog.resultado,
+        )
+        if not alterado:
+            messagebox.showerror(
+                "Alteração", "O registro não foi encontrado. Ele pode ter sido excluído na última sincronização.",
+            )
+            self.aplicar_filtros()
+            return
+
+        self.aplicar_filtros()
+        self._selecionar_movimento(movimento["uuid"])
+        messagebox.showinfo("Alteração", "Registro alterado com sucesso.")
+
+    def _selecionar_movimento(self, uuid):
+        """Seleciona e mostra o registro com esse uuid, se ele ainda estiver
+        visível com os filtros atuais."""
+        for item_id, m in self.movimentos_por_item.items():
+            if m["uuid"] == uuid:
+                self.tree.selection_set(item_id)
+                self.tree.see(item_id)
+                return
 
     @staticmethod
     def _data_para_iso(data_str):
