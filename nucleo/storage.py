@@ -38,10 +38,37 @@ def _timestamp_atual():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
 
 
+# Cargos de usuário, do menor para o maior. Comum registra entradas e saídas;
+# gerenciador também cadastra/remove produtos e clientes; administrador faz
+# tudo isso e ainda gerencia usuários, altera/exclui registros e reseta o estoque.
+CARGO_COMUM = "comum"
+CARGO_GERENCIADOR = "gerenciador"
+CARGO_ADMINISTRADOR = "administrador"
+CARGOS = (CARGO_COMUM, CARGO_GERENCIADOR, CARGO_ADMINISTRADOR)
+NOMES_CARGOS = {CARGO_COMUM: "Comum", CARGO_GERENCIADOR: "Gerenciador(a)", CARGO_ADMINISTRADOR: "Administrador(a)"}
+
+
+def cargo_do_usuario(usuario):
+    """Cargo de um dict de usuário (como os de `listar_usuarios`)."""
+    if usuario["admin"]:
+        return CARGO_ADMINISTRADOR
+    if usuario.get("gerenciador"):
+        return CARGO_GERENCIADOR
+    return CARGO_COMUM
+
+
+def _flags_do_cargo(cargo):
+    if cargo not in CARGOS:
+        raise ValueError(f"Cargo inválido: {cargo!r}.")
+    return (1 if cargo == CARGO_ADMINISTRADOR else 0, 1 if cargo == CARGO_GERENCIADOR else 0)
+
+
 def listar_usuarios():
     ensure_files()
     conn = db.get_connection()
-    rows = conn.execute("SELECT usuario, senha_hash, salt, admin FROM usuarios WHERE deletado = 0").fetchall()
+    rows = conn.execute(
+        "SELECT usuario, senha_hash, salt, admin, gerenciador FROM usuarios WHERE deletado = 0"
+    ).fetchall()
     return [dict(row) for row in rows]
 
 
@@ -59,11 +86,14 @@ def verificar_login(usuario, senha):
 
 
 def usuario_e_admin(usuario):
-    usuario_norm = (usuario or "").strip().lower()
-    for u in listar_usuarios():
-        if u["usuario"].strip().lower() == usuario_norm:
-            return bool(u["admin"])
-    return False
+    u = _buscar_usuario(usuario)
+    return bool(u) and cargo_do_usuario(u) == CARGO_ADMINISTRADOR
+
+
+def usuario_e_gerenciador(usuario):
+    """Pode cadastrar/remover produtos e clientes: gerenciador ou administrador."""
+    u = _buscar_usuario(usuario)
+    return bool(u) and cargo_do_usuario(u) in (CARGO_GERENCIADOR, CARGO_ADMINISTRADOR)
 
 
 def _buscar_usuario(usuario):
@@ -93,9 +123,10 @@ def _buscar_usuario_linha_bruta(usuario):
 
 
 @_com_lock_sincronizacao
-def criar_usuario(usuario, senha, admin=False):
+def criar_usuario(usuario, senha, cargo=CARGO_COMUM):
     """Cria um novo usuário. Levanta ValueError se já houver um usuário ativo com esse nome."""
     ensure_files()
+    admin, gerenciador = _flags_do_cargo(cargo)
     usuario = (usuario or "").strip()
     if not usuario:
         raise ValueError("Informe o nome de usuário.")
@@ -110,22 +141,22 @@ def criar_usuario(usuario, senha, admin=False):
     existente = _buscar_usuario_linha_bruta(usuario)
     if existente:
         conn.execute(
-            "UPDATE usuarios SET usuario = ?, senha_hash = ?, salt = ?, admin = ?, "
+            "UPDATE usuarios SET usuario = ?, senha_hash = ?, salt = ?, admin = ?, gerenciador = ?, "
             "atualizado_em = ?, deletado = 0 WHERE usuario = ?",
-            (usuario, senha_hash, salt, 1 if admin else 0, agora, existente["usuario"]),
+            (usuario, senha_hash, salt, admin, gerenciador, agora, existente["usuario"]),
         )
     else:
         conn.execute(
-            "INSERT INTO usuarios (usuario, senha_hash, salt, admin, atualizado_em, deletado) "
-            "VALUES (?, ?, ?, ?, ?, 0)",
-            (usuario, senha_hash, salt, 1 if admin else 0, agora),
+            "INSERT INTO usuarios (usuario, senha_hash, salt, admin, gerenciador, atualizado_em, deletado) "
+            "VALUES (?, ?, ?, ?, ?, ?, 0)",
+            (usuario, senha_hash, salt, admin, gerenciador, agora),
         )
     conn.commit()
 
 
 @_com_lock_sincronizacao
-def atualizar_usuario(usuario_atual, novo_usuario=None, nova_senha=None, admin=None):
-    """Atualiza nome/senha/admin de um usuário existente.
+def atualizar_usuario(usuario_atual, novo_usuario=None, nova_senha=None, cargo=None):
+    """Atualiza nome/senha/cargo de um usuário existente.
 
     Movimentações passadas (entradas/saidas.usuario) guardam o nome de quem
     agiu na hora, não uma referência viva ao usuário — renomear aqui não
@@ -136,8 +167,10 @@ def atualizar_usuario(usuario_atual, novo_usuario=None, nova_senha=None, admin=N
     if not atual:
         raise ValueError(f"Usuário '{usuario_atual}' não encontrado.")
 
-    if admin is False and bool(atual["admin"]) and _total_admins(excluir_usuario=usuario_atual) == 0:
-        raise ValueError("Não é possível remover o último administrador do sistema.")
+    if cargo is not None:
+        admin, gerenciador = _flags_do_cargo(cargo)
+        if not admin and bool(atual["admin"]) and _total_admins(excluir_usuario=usuario_atual) == 0:
+            raise ValueError("Não é possível remover o último administrador do sistema.")
 
     conn = db.get_connection()
     agora = _timestamp_atual()
@@ -162,10 +195,10 @@ def atualizar_usuario(usuario_atual, novo_usuario=None, nova_senha=None, admin=N
             (db.hash_senha(nova_senha, salt), salt, agora, atual_nome),
         )
 
-    if admin is not None:
+    if cargo is not None:
         conn.execute(
-            "UPDATE usuarios SET admin = ?, atualizado_em = ? WHERE usuario = ?",
-            (1 if admin else 0, agora, atual_nome),
+            "UPDATE usuarios SET admin = ?, gerenciador = ?, atualizado_em = ? WHERE usuario = ?",
+            (admin, gerenciador, agora, atual_nome),
         )
 
     conn.commit()
@@ -202,53 +235,76 @@ def _produto_row_to_dict(row):
     }
 
 
+# Produtos e clientes removidos ficam no banco com deletado=1 (soft-delete),
+# para a remoção chegar às outras máquinas na sincronização (ver
+# `mesclar_produtos`/`mesclar_clientes`); as listagens os ignoram.
+
 def listar_produtos():
     ensure_files()
     conn = db.get_connection()
-    rows = conn.execute("SELECT * FROM produtos").fetchall()
+    rows = conn.execute("SELECT * FROM produtos WHERE deletado = 0").fetchall()
     return [_produto_row_to_dict(row) for row in rows]
 
 
 def buscar_produto(codigo_barras):
     ensure_files()
     conn = db.get_connection()
-    row = conn.execute("SELECT * FROM produtos WHERE codigo_barras = ?", (codigo_barras,)).fetchone()
+    row = conn.execute(
+        "SELECT * FROM produtos WHERE codigo_barras = ? AND deletado = 0", (codigo_barras,)
+    ).fetchone()
     return _produto_row_to_dict(row) if row else None
 
 
+@_com_lock_sincronizacao
 def adicionar_produto(codigo_barras, nome, valor, unidade_medida, e_caixa, quantidade_pacotes, produto_relacionado=""):
+    """Cadastra um produto. Um código removido antes volta a valer com os dados novos."""
     ensure_files()
     conn = db.get_connection()
-    conn.execute(
-        "INSERT INTO produtos "
-        "(codigo_barras, nome, valor, unidade_medida, e_caixa, quantidade_pacotes, produto_relacionado) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (
-            codigo_barras,
-            nome,
-            float(valor),
-            unidade_medida,
-            1 if e_caixa else 0,
-            int(quantidade_pacotes) if e_caixa and quantidade_pacotes not in (None, "") else None,
-            produto_relacionado if e_caixa and produto_relacionado else None,
-        ),
+    valores = (
+        nome,
+        float(valor),
+        unidade_medida,
+        1 if e_caixa else 0,
+        int(quantidade_pacotes) if e_caixa and quantidade_pacotes not in (None, "") else None,
+        produto_relacionado if e_caixa and produto_relacionado else None,
+        _timestamp_atual(),
     )
+    removido = conn.execute(
+        "SELECT 1 FROM produtos WHERE codigo_barras = ? AND deletado = 1", (codigo_barras,)
+    ).fetchone()
+    if removido:
+        conn.execute(
+            "UPDATE produtos SET nome = ?, valor = ?, unidade_medida = ?, e_caixa = ?, quantidade_pacotes = ?, "
+            "produto_relacionado = ?, atualizado_em = ?, deletado = 0 WHERE codigo_barras = ?",
+            (*valores, codigo_barras),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO produtos (nome, valor, unidade_medida, e_caixa, quantidade_pacotes, produto_relacionado, "
+            "atualizado_em, codigo_barras) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (*valores, codigo_barras),
+        )
     conn.commit()
 
 
+@_com_lock_sincronizacao
 def remover_produto(codigo_barras):
     ensure_files()
     conn = db.get_connection()
-    cursor = conn.execute("DELETE FROM produtos WHERE codigo_barras = ?", (codigo_barras,))
+    cursor = conn.execute(
+        "UPDATE produtos SET deletado = 1, atualizado_em = ? WHERE codigo_barras = ? AND deletado = 0",
+        (_timestamp_atual(), codigo_barras),
+    )
     conn.commit()
     return cursor.rowcount > 0
 
 
 def listar_clientes():
+    """Clientes ativos. "id" é o uuid do cliente (o mesmo em todas as máquinas)."""
     ensure_files()
     conn = db.get_connection()
-    rows = conn.execute("SELECT id, nome, unidade FROM clientes").fetchall()
-    return [{"id": str(row["id"]), "nome": row["nome"], "unidade": row["unidade"]} for row in rows]
+    rows = conn.execute("SELECT uuid, nome, unidade FROM clientes WHERE deletado = 0 ORDER BY id").fetchall()
+    return [{"id": row["uuid"], "nome": row["nome"], "unidade": row["unidade"]} for row in rows]
 
 
 def nome_completo_cliente(cliente):
@@ -262,18 +318,33 @@ def nome_completo_cliente(cliente):
     return f"{cliente['nome']} - {unidade}" if unidade else cliente["nome"]
 
 
+def _chave_cliente(nome, unidade):
+    return ((nome or "").strip().lower(), (unidade or "").strip().lower())
+
+
+@_com_lock_sincronizacao
 def adicionar_cliente(nome, unidade=""):
+    """Cadastra um cliente e retorna o uuid dele."""
     ensure_files()
     conn = db.get_connection()
-    cursor = conn.execute("INSERT INTO clientes (nome, unidade) VALUES (?, ?)", (nome, unidade))
+    novo_uuid = uuid_lib.uuid4().hex
+    conn.execute(
+        "INSERT INTO clientes (nome, unidade, uuid, atualizado_em) VALUES (?, ?, ?, ?)",
+        (nome, unidade, novo_uuid, _timestamp_atual()),
+    )
     conn.commit()
-    return str(cursor.lastrowid)
+    return novo_uuid
 
 
+@_com_lock_sincronizacao
 def remover_cliente(cliente_id):
+    """Remove o cliente com esse uuid (o "id" de `listar_clientes`)."""
     ensure_files()
     conn = db.get_connection()
-    cursor = conn.execute("DELETE FROM clientes WHERE id = ?", (int(cliente_id),))
+    cursor = conn.execute(
+        "UPDATE clientes SET deletado = 1, atualizado_em = ? WHERE uuid = ? AND deletado = 0",
+        (_timestamp_atual(), cliente_id),
+    )
     conn.commit()
     return cursor.rowcount > 0
 
@@ -586,6 +657,18 @@ def _produto_row_to_sync_dict(row):
         "e_caixa": row["e_caixa"],
         "quantidade_pacotes": row["quantidade_pacotes"],
         "produto_relacionado": row["produto_relacionado"],
+        "atualizado_em": row["atualizado_em"],
+        "deletado": row["deletado"],
+    }
+
+
+def _cliente_row_to_sync_dict(row):
+    return {
+        "uuid": row["uuid"],
+        "nome": row["nome"],
+        "unidade": row["unidade"],
+        "atualizado_em": row["atualizado_em"],
+        "deletado": row["deletado"],
     }
 
 
@@ -627,6 +710,7 @@ def _usuario_row_to_sync_dict(row):
         "senha_hash": row["senha_hash"],
         "salt": row["salt"],
         "admin": row["admin"],
+        "gerenciador": row["gerenciador"],
         "atualizado_em": row["atualizado_em"],
         "deletado": row["deletado"],
     }
@@ -635,17 +719,17 @@ def _usuario_row_to_sync_dict(row):
 def dados_para_sincronizacao():
     """Todo o conteúdo do banco no formato do protocolo de sincronização (lado principal, GET /sync/full).
 
-    Usuarios incluem removidos (deletado=1) e o timestamp de atualização —
-    a secundária substitui sua tabela inteira por este retorno (ver
-    `aplicar_dados_sincronizados`), e precisa desses dois campos para poder
-    reenviar esse mesmo estado num push futuro (ver `movimentos_pendentes` e
-    `mesclar_usuarios`).
+    Usuarios, produtos e clientes incluem removidos (deletado=1) e o timestamp
+    de atualização — a secundária substitui suas tabelas inteiras por este
+    retorno (ver `aplicar_dados_sincronizados`), e precisa desses dois campos
+    para poder reenviar esse mesmo estado num push futuro (ver
+    `movimentos_pendentes` e `mesclar_usuarios`/`mesclar_produtos`/`mesclar_clientes`).
     """
     ensure_files()
     conn = db.get_connection()
     return {
         "produtos": [_produto_row_to_sync_dict(r) for r in conn.execute("SELECT * FROM produtos")],
-        "clientes": [dict(r) for r in conn.execute("SELECT id, nome, unidade FROM clientes")],
+        "clientes": [_cliente_row_to_sync_dict(r) for r in conn.execute("SELECT * FROM clientes ORDER BY id")],
         "usuarios": [_usuario_row_to_sync_dict(r) for r in conn.execute("SELECT * FROM usuarios")],
         "entradas": [_entrada_row_to_sync_dict(r) for r in conn.execute("SELECT * FROM entradas")],
         "saidas": [_saida_row_to_sync_dict(r) for r in conn.execute("SELECT * FROM saidas")],
@@ -666,6 +750,9 @@ def movimentos_pendentes():
     em "exclusoes" (ver `excluir_movimentos` e `aplicar_exclusoes_recebidas`).
     Alterações feitas por um administrador vão junto com as entradas/saídas
     pendentes: `alterar_movimento` marca o registro como não sincronizado.
+
+    Produtos e clientes também vão inteiros, pelo mesmo motivo dos usuarios:
+    gerenciadores cadastram e removem em qualquer máquina.
     """
     ensure_files()
     conn = db.get_connection()
@@ -677,6 +764,8 @@ def movimentos_pendentes():
             _saida_row_to_sync_dict(r) for r in conn.execute("SELECT * FROM saidas WHERE sincronizado = 0")
         ],
         "usuarios": [_usuario_row_to_sync_dict(r) for r in conn.execute("SELECT * FROM usuarios")],
+        "produtos": [_produto_row_to_sync_dict(r) for r in conn.execute("SELECT * FROM produtos")],
+        "clientes": [_cliente_row_to_sync_dict(r) for r in conn.execute("SELECT * FROM clientes ORDER BY id")],
         "exclusoes": [
             {"uuid": r["uuid"], "tipo": r["tipo"], "excluido_em": r["excluido_em"], "usuario": r["usuario"]}
             for r in conn.execute("SELECT * FROM movimentos_excluidos WHERE sincronizado = 0")
@@ -727,12 +816,87 @@ def mesclar_usuarios(usuarios_recebidos):
         if atual:
             conn.execute("DELETE FROM usuarios WHERE usuario = ?", (atual["usuario"],))
         conn.execute(
-            "INSERT INTO usuarios (usuario, senha_hash, salt, admin, atualizado_em, deletado) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO usuarios (usuario, senha_hash, salt, admin, gerenciador, atualizado_em, deletado) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 item["usuario"], item["senha_hash"], item["salt"], 1 if item.get("admin") else 0,
-                item.get("atualizado_em") or "", 1 if item.get("deletado") else 0,
+                1 if item.get("gerenciador") else 0, item.get("atualizado_em") or "",
+                1 if item.get("deletado") else 0,
             ),
+        )
+    conn.commit()
+
+
+def _mais_recente(recebido, atual):
+    """True se a versão recebida deve substituir a local (last-write-wins)."""
+    return (recebido.get("atualizado_em") or "") > (atual["atualizado_em"] or "")
+
+
+def mesclar_produtos(produtos_recebidos):
+    """Mescla produtos recebidos no push de uma secundária (lado principal),
+    mantendo por código de barras a versão com atualizado_em mais recente —
+    cobre cadastro e remoção (soft-delete) feitos por gerenciadores em
+    qualquer máquina. Uma caixa pode chegar antes do produto relacionado,
+    então as chaves estrangeiras ficam desligadas durante a mescla."""
+    ensure_files()
+    conn = db.get_connection()
+    conn.commit()  # PRAGMA foreign_keys não tem efeito dentro de uma transação
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        for item in produtos_recebidos:
+            codigo = item.get("codigo_barras")
+            if not codigo:
+                continue
+            atual = conn.execute("SELECT atualizado_em FROM produtos WHERE codigo_barras = ?", (codigo,)).fetchone()
+            if atual and not _mais_recente(item, atual):
+                continue
+            conn.execute(
+                "INSERT OR REPLACE INTO produtos (codigo_barras, nome, valor, unidade_medida, e_caixa, "
+                "quantidade_pacotes, produto_relacionado, atualizado_em, deletado) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (codigo, item["nome"], item.get("valor") or 0, item.get("unidade_medida") or "g",
+                 1 if item.get("e_caixa") else 0, item.get("quantidade_pacotes"), item.get("produto_relacionado"),
+                 item.get("atualizado_em") or "", 1 if item.get("deletado") else 0),
+            )
+        conn.commit()
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
+def mesclar_clientes(clientes_recebidos):
+    """Mescla clientes recebidos no push de uma secundária (lado principal),
+    por uuid, mantendo a versão com atualizado_em mais recente.
+
+    Um cliente novo com o mesmo nome e unidade de um cliente ativo já
+    existente (ex.: o mesmo cliente cadastrado em duas máquinas antes de
+    sincronizarem) não é duplicado: fica valendo o que já estava aqui, e a
+    secundária recebe esse no GET /sync/full seguinte."""
+    ensure_files()
+    conn = db.get_connection()
+    for item in clientes_recebidos:
+        uuid = item.get("uuid")
+        if not uuid or not (item.get("nome") or "").strip():
+            continue
+        atual = conn.execute("SELECT atualizado_em FROM clientes WHERE uuid = ?", (uuid,)).fetchone()
+        if atual:
+            if _mais_recente(item, atual):
+                conn.execute(
+                    "UPDATE clientes SET nome = ?, unidade = ?, atualizado_em = ?, deletado = ? WHERE uuid = ?",
+                    (item["nome"], item.get("unidade") or "", item.get("atualizado_em") or "",
+                     1 if item.get("deletado") else 0, uuid),
+                )
+            continue
+        if item.get("deletado"):
+            continue  # removido antes de chegar aqui: nada a fazer
+        chave = _chave_cliente(item["nome"], item.get("unidade"))
+        duplicado = any(
+            _chave_cliente(r["nome"], r["unidade"]) == chave
+            for r in conn.execute("SELECT nome, unidade FROM clientes WHERE deletado = 0")
+        )
+        if duplicado:
+            continue
+        conn.execute(
+            "INSERT INTO clientes (nome, unidade, uuid, atualizado_em, deletado) VALUES (?, ?, ?, ?, 0)",
+            (item["nome"], item.get("unidade") or "", uuid, item.get("atualizado_em") or ""),
         )
     conn.commit()
 
@@ -821,26 +985,28 @@ def aplicar_dados_sincronizados(dados):
         for p in dados.get("produtos", []):
             conn.execute(
                 "INSERT INTO produtos "
-                "(codigo_barras, nome, valor, unidade_medida, e_caixa, quantidade_pacotes, produto_relacionado) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "(codigo_barras, nome, valor, unidade_medida, e_caixa, quantidade_pacotes, produto_relacionado, "
+                "atualizado_em, deletado) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (p["codigo_barras"], p["nome"], p["valor"], p["unidade_medida"], p["e_caixa"],
-                 p["quantidade_pacotes"], p["produto_relacionado"]),
+                 p["quantidade_pacotes"], p["produto_relacionado"], p.get("atualizado_em") or "",
+                 1 if p.get("deletado") else 0),
             )
 
         conn.execute("DELETE FROM clientes")
         for c in dados.get("clientes", []):
             conn.execute(
-                "INSERT INTO clientes (id, nome, unidade) VALUES (?, ?, ?)", (c["id"], c["nome"], c["unidade"])
+                "INSERT INTO clientes (nome, unidade, uuid, atualizado_em, deletado) VALUES (?, ?, ?, ?, ?)",
+                (c["nome"], c["unidade"], c["uuid"], c.get("atualizado_em") or "", 1 if c.get("deletado") else 0),
             )
 
         conn.execute("DELETE FROM usuarios")
         for u in dados.get("usuarios", []):
             conn.execute(
-                "INSERT INTO usuarios (usuario, senha_hash, salt, admin, atualizado_em, deletado) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO usuarios (usuario, senha_hash, salt, admin, gerenciador, atualizado_em, deletado) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     u["usuario"], u["senha_hash"], u["salt"], 1 if u.get("admin") else 0,
-                    u.get("atualizado_em") or "", 1 if u.get("deletado") else 0,
+                    1 if u.get("gerenciador") else 0, u.get("atualizado_em") or "", 1 if u.get("deletado") else 0,
                 ),
             )
 

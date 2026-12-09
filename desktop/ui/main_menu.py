@@ -6,6 +6,8 @@ from desktop.ui.sync_config_dialog import SyncConfigDialog
 
 
 class MainMenu(tk.Frame):
+    FRAMES_GERENCIADOR = {"RegistrarProdutoFrame", "RemoverProdutoFrame", "ClientesFrame"}
+
     def __init__(self, parent, controller):
         super().__init__(parent)
         self.controller = controller
@@ -17,7 +19,8 @@ class MainMenu(tk.Frame):
         status_frame.pack(pady=(0, 15))
         self.usuario_label = tk.Label(status_frame, text="", fg="gray")
         self.usuario_label.pack(side="left", padx=(0, 10))
-        tk.Button(status_frame, text="Trocar Usuário", command=self.on_trocar_usuario).pack(side="left")
+        self.trocar_usuario_button = tk.Button(status_frame, text="Entrar", command=self.on_trocar_usuario)
+        self.trocar_usuario_button.pack(side="left")
 
         sync_frame = tk.Frame(self)
         sync_frame.pack(pady=(0, 15))
@@ -27,45 +30,39 @@ class MainMenu(tk.Frame):
         self.sync_button.pack(side="left", padx=(0, 5))
         tk.Button(sync_frame, text="Configurar Sincronização", command=self.on_configurar_sync).pack(side="left")
 
-        # Numa máquina secundária, produtos/clientes são sempre substituídos
-        # pelos dados da principal a cada sincronização (ver
-        # storage.aplicar_dados_sincronizados) — cadastrar ou remover algo
-        # aqui seria desfeito no sync seguinte, então essas telas ficam
-        # disponíveis só na principal (ou numa máquina isolada, sem sync).
         e_secundaria = sync_config.carregar()["papel"] == sync_config.PAPEL_SECUNDARIA
 
+        # Os botões de cadastro de produtos e clientes só aparecem para
+        # gerenciadores e administradores (controle_estoque-dem.3), em
+        # qualquer máquina. Todos ficam criados e são mostrados/escondidos em
+        # _atualizar_visibilidade, na ordem abaixo, conforme o usuário logado.
         btn_font = tkfont.Font(size=12)
-        botoes = [
+        self.botoes_menu_frame = tk.Frame(self)
+        self.botoes_menu_frame.pack()
+        self.botoes_menu = []
+        for texto, frame_name in [
             ("Registrar Produto", "RegistrarProdutoFrame"),
             ("Remover Produto", "RemoverProdutoFrame"),
             ("Gerenciar Clientes", "ClientesFrame"),
             ("Registrar para Estoque", "EntradaEstoqueFrame"),
             ("Remover do Estoque", "SaidaEstoqueFrame"),
             ("Visualizar Estoque", "VisualizarEstoqueFrame"),
-        ]
-        SOMENTE_PRINCIPAL = {"RegistrarProdutoFrame", "RemoverProdutoFrame", "ClientesFrame"}
-        if e_secundaria:
-            botoes = [(texto, nome) for texto, nome in botoes if nome not in SOMENTE_PRINCIPAL]
-            tk.Label(
-                self,
-                text="Cadastro de produtos e clientes só fica disponível na máquina principal.",
-                fg="gray",
-            ).pack(pady=(0, 8))
-        for texto, frame_name in botoes:
-            tk.Button(
-                self, text=texto, font=btn_font, width=30, height=2,
+        ]:
+            botao = tk.Button(
+                self.botoes_menu_frame, text=texto, font=btn_font, width=30, height=2,
                 command=lambda f=frame_name: controller.show_frame(f),
-            ).pack(pady=8)
+            )
+            self.botoes_menu.append((botao, frame_name in self.FRAMES_GERENCIADOR))
 
         # Botões visíveis só para administradores (controle_estoque-adm). Ficam
-        # sempre criados, mas escondidos/mostrados em _atualizar_visibilidade_admin,
+        # sempre criados, mas escondidos/mostrados em _atualizar_visibilidade,
         # já que o status de admin do usuário logado só é conhecido em tempo de
         # execução (e muda quando alguém troca de usuário).
         self.e_secundaria = e_secundaria
         self.admin_frame = tk.Frame(self)
         self.admin_frame.pack(pady=(20, 8))
         self.usuarios_button = tk.Button(
-            self.admin_frame, text="Administradores", font=btn_font, width=30, height=2,
+            self.admin_frame, text="Usuários", font=btn_font, width=30, height=2,
             command=lambda: controller.show_frame("UsuariosFrame"),
         )
         self.reset_button = tk.Button(
@@ -79,9 +76,15 @@ class MainMenu(tk.Frame):
     def on_show(self):
         self._atualizar_status_usuario()
         self._atualizar_status_sync()
-        self._atualizar_visibilidade_admin()
+        self._atualizar_visibilidade()
 
-    def _atualizar_visibilidade_admin(self):
+    def _atualizar_visibilidade(self):
+        e_gerenciador = self.controller.usuario_e_gerenciador()
+        for botao, so_gerenciador in self.botoes_menu:
+            botao.pack_forget()
+            if e_gerenciador or not so_gerenciador:
+                botao.pack(pady=8)
+
         e_admin = self.controller.usuario_e_admin()
         self.usuarios_button.pack_forget()
         self.reset_button.pack_forget()
@@ -92,8 +95,16 @@ class MainMenu(tk.Frame):
 
     def _atualizar_status_usuario(self):
         nome = self.controller.usuario_logado
-        texto = f"Usuário logado: {nome}" if nome else "Nenhum usuário logado"
+        if nome:
+            cargo = next(
+                (storage.cargo_do_usuario(u) for u in storage.listar_usuarios() if u["usuario"] == nome),
+                storage.CARGO_COMUM,
+            )
+            texto = f"Usuário logado: {nome} ({storage.NOMES_CARGOS[cargo]})"
+        else:
+            texto = "Nenhum usuário logado"
         self.usuario_label.config(text=texto)
+        self.trocar_usuario_button.config(text="Trocar Usuário" if nome else "Entrar")
 
     def _atualizar_status_sync(self):
         config = sync_config.carregar()
@@ -149,19 +160,18 @@ class MainMenu(tk.Frame):
         self._atualizar_status_sync()
 
     def on_trocar_usuario(self):
+        """Entra (ou troca de usuário) na hora, para os botões do cargo aparecerem."""
         self.controller.usuario_logado = None
+        self.controller.require_login()
         self._atualizar_status_usuario()
-        self._atualizar_visibilidade_admin()
-        messagebox.showinfo(
-            "Usuário", "Sessão encerrada. Um novo login será pedido na próxima ação que exigir usuário."
-        )
+        self._atualizar_visibilidade()
 
     def on_reset_estoque(self):
         if not self.controller.require_login():
             return
         if not self.controller.usuario_e_admin():
             messagebox.showerror("Acesso negado", "Apenas administradores podem resetar o estoque.")
-            self._atualizar_visibilidade_admin()
+            self._atualizar_visibilidade()
             return
         if not messagebox.askyesno(
             "Resetar Estoque",

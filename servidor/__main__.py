@@ -27,7 +27,6 @@ from servidor import backup
 
 VARIAVEL_PASTA_DADOS = "CONTROLE_ESTOQUE_DADOS"
 
-CARGOS = {"comum": False, "administrador": True}
 
 
 class ErroComando(Exception):
@@ -44,7 +43,8 @@ def _preparar(pasta_dados):
 
 
 def _admins():
-    return [u["usuario"] for u in storage.listar_usuarios() if u["admin"]]
+    return [u["usuario"] for u in storage.listar_usuarios()
+            if storage.cargo_do_usuario(u) == storage.CARGO_ADMINISTRADOR]
 
 
 # --- iniciar -----------------------------------------------------------------
@@ -159,10 +159,6 @@ def _pedir_senha(confirmar=True):
     return senha
 
 
-def _cargo_de(usuario):
-    return "administrador" if usuario["admin"] else "comum"
-
-
 def cmd_usuarios_listar(args):
     usuarios = sorted(storage.listar_usuarios(), key=lambda u: u["usuario"].lower())
     if not usuarios:
@@ -170,13 +166,13 @@ def cmd_usuarios_listar(args):
         return
     largura = max(len(u["usuario"]) for u in usuarios)
     for u in usuarios:
-        print(f"{u['usuario']:<{largura}}  {_cargo_de(u)}")
+        print(f"{u['usuario']:<{largura}}  {storage.cargo_do_usuario(u)}")
 
 
 def cmd_usuarios_criar(args):
     senha = _pedir_senha()
     try:
-        storage.criar_usuario(args.nome, senha, admin=CARGOS[args.cargo])
+        storage.criar_usuario(args.nome, senha, cargo=args.cargo)
     except ValueError as exc:
         raise ErroComando(str(exc)) from exc
     print(f"Usuário '{args.nome}' criado ({args.cargo}).")
@@ -193,7 +189,7 @@ def cmd_usuarios_senha(args):
 
 def cmd_usuarios_cargo(args):
     try:
-        storage.atualizar_usuario(args.nome, admin=CARGOS[args.cargo])
+        storage.atualizar_usuario(args.nome, cargo=args.cargo)
     except ValueError as exc:
         raise ErroComando(str(exc)) from exc
     print(f"'{args.nome}' agora é {args.cargo}.")
@@ -245,14 +241,14 @@ def montar_parser():
     acoes.add_parser("listar", help="lista os usuários e seus cargos").set_defaults(funcao=cmd_usuarios_listar)
     p = acoes.add_parser("criar", help="cria um usuário (pede a senha)")
     p.add_argument("nome")
-    p.add_argument("--cargo", choices=sorted(CARGOS), default="comum")
+    p.add_argument("--cargo", choices=storage.CARGOS, default=storage.CARGO_COMUM)
     p.set_defaults(funcao=cmd_usuarios_criar)
     p = acoes.add_parser("senha", help="troca a senha de um usuário")
     p.add_argument("nome")
     p.set_defaults(funcao=cmd_usuarios_senha)
     p = acoes.add_parser("cargo", help="muda o cargo de um usuário")
     p.add_argument("nome")
-    p.add_argument("cargo", choices=sorted(CARGOS))
+    p.add_argument("cargo", choices=storage.CARGOS)
     p.set_defaults(funcao=cmd_usuarios_cargo)
     p = acoes.add_parser("remover", help="remove um usuário")
     p.add_argument("nome")

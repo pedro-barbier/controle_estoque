@@ -42,6 +42,9 @@ class TesteUsuariosCli(util.TesteComPastas):
         self.assertIsNone(storage.verificar_login("Pedro", "s3nha"))
         self.assertEqual(storage.verificar_login("Pedro", "nova"), "Pedro")
 
+        rodar("--dados", self.dados, "usuarios", "cargo", "Ana", "gerenciador")
+        self.assertIn("Ana    gerenciador", rodar("--dados", self.dados, "usuarios", "listar")[1])
+        self.assertTrue(storage.usuario_e_gerenciador("Ana"))
         rodar("--dados", self.dados, "usuarios", "cargo", "Ana", "administrador")
         self.assertTrue(storage.usuario_e_admin("Ana"))
 

@@ -90,6 +90,8 @@ class _SyncHandler(BaseHTTPRequestHandler):
         maquina = str(dados.get("maquina") or "").strip() or self._ip_cliente()
         try:
             storage.mesclar_usuarios(dados.get("usuarios", []))
+            storage.mesclar_produtos(dados.get("produtos", []))
+            storage.mesclar_clientes(dados.get("clientes", []))
             storage.aplicar_exclusoes_recebidas(dados.get("exclusoes", []))
             resultado = storage.registrar_movimentos_recebidos(dados.get("entradas", []), dados.get("saidas", []))
         except Exception:

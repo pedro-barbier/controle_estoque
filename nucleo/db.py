@@ -80,7 +80,9 @@ CREATE TABLE produtos (
     unidade_medida      TEXT NOT NULL DEFAULT 'g',
     e_caixa             INTEGER NOT NULL DEFAULT 0 CHECK (e_caixa IN (0, 1)),
     quantidade_pacotes  INTEGER,
-    produto_relacionado TEXT REFERENCES produtos(codigo_barras) ON DELETE SET NULL
+    produto_relacionado TEXT REFERENCES produtos(codigo_barras) ON DELETE SET NULL,
+    atualizado_em       TEXT NOT NULL DEFAULT '',
+    deletado            INTEGER NOT NULL DEFAULT 0 CHECK (deletado IN (0, 1))
 );
 
 CREATE TABLE entradas (
@@ -122,10 +124,14 @@ CREATE INDEX idx_saidas_codigo_barras ON saidas(codigo_barras);
 CREATE UNIQUE INDEX idx_saidas_uuid   ON saidas(uuid);
 
 CREATE TABLE clientes (
-    id      INTEGER PRIMARY KEY AUTOINCREMENT,
-    nome    TEXT NOT NULL,
-    unidade TEXT NOT NULL DEFAULT ''
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome          TEXT NOT NULL,
+    unidade       TEXT NOT NULL DEFAULT '',
+    uuid          TEXT NOT NULL,
+    atualizado_em TEXT NOT NULL DEFAULT '',
+    deletado      INTEGER NOT NULL DEFAULT 0 CHECK (deletado IN (0, 1))
 );
+CREATE UNIQUE INDEX idx_clientes_uuid ON clientes(uuid);
 
 CREATE TABLE usuarios (
     usuario       TEXT PRIMARY KEY,
@@ -133,7 +139,8 @@ CREATE TABLE usuarios (
     salt          TEXT NOT NULL,
     admin         INTEGER NOT NULL DEFAULT 0 CHECK (admin IN (0, 1)),
     atualizado_em TEXT NOT NULL DEFAULT '',
-    deletado      INTEGER NOT NULL DEFAULT 0 CHECK (deletado IN (0, 1))
+    deletado      INTEGER NOT NULL DEFAULT 0 CHECK (deletado IN (0, 1)),
+    gerenciador   INTEGER NOT NULL DEFAULT 0 CHECK (gerenciador IN (0, 1))
 );
 
 CREATE TABLE movimentos_excluidos (
@@ -144,10 +151,10 @@ CREATE TABLE movimentos_excluidos (
     sincronizado INTEGER NOT NULL DEFAULT 1
 );
 
-PRAGMA user_version = 7;
+PRAGMA user_version = 8;
 """
 
-SCHEMA_VERSION_ATUAL = 7
+SCHEMA_VERSION_ATUAL = 8
 
 _local = threading.local()
 
@@ -269,8 +276,8 @@ def _importar_clientes(conn):
         linhas = list(csv.DictReader(f))
     for linha in linhas:
         conn.execute(
-            "INSERT INTO clientes (id, nome, unidade) VALUES (?, ?, ?)",
-            (int(linha["id"]), linha["nome"], linha.get("unidade", "")),
+            "INSERT INTO clientes (id, nome, unidade, uuid) VALUES (?, ?, ?, ?)",
+            (int(linha["id"]), linha["nome"], linha.get("unidade", ""), uuid_legado_cliente(linha["id"])),
         )
 
 
@@ -463,6 +470,48 @@ def _migrar_v6_para_v7(conn):
     conn.commit()
 
 
+def uuid_legado_cliente(cliente_id):
+    """uuid de um cliente que já existia antes da v8.
+
+    É derivado do id, e não sorteado, porque cada máquina migra o próprio
+    banco: as secundárias têm cópias dos clientes da principal com os mesmos
+    ids (vindos do sync), e precisam chegar ao mesmo uuid que a principal para
+    o mesmo cliente — senão ele seria duplicado na primeira sincronização."""
+    return f"legado-{int(cliente_id)}"
+
+
+def _migrar_v7_para_v8(conn):
+    """Cargo de gerenciador e cadastro de produtos/clientes em qualquer máquina
+    (controle_estoque-dem.3).
+
+    - usuarios.gerenciador: pode cadastrar/remover produtos e clientes (o
+      administrador também pode, sem precisar desta marcação).
+    - produtos e clientes ganham atualizado_em/deletado: deixam de ir só da
+      principal para as secundárias e passam a ser mesclados nos dois sentidos,
+      como usuarios (vale a versão mais recente; remover vira soft-delete, para
+      a remoção também se propagar).
+    - clientes ganha uuid: o id é sequencial por máquina e colidiria entre
+      cadastros feitos em máquinas diferentes.
+    """
+    colunas = {row["name"] for row in conn.execute("PRAGMA table_info(usuarios)")}
+    if "gerenciador" not in colunas:
+        conn.execute("ALTER TABLE usuarios ADD COLUMN gerenciador INTEGER NOT NULL DEFAULT 0")
+    for tabela in ("produtos", "clientes"):
+        colunas = {row["name"] for row in conn.execute(f"PRAGMA table_info({tabela})")}
+        if "atualizado_em" not in colunas:
+            conn.execute(f"ALTER TABLE {tabela} ADD COLUMN atualizado_em TEXT NOT NULL DEFAULT ''")
+        if "deletado" not in colunas:
+            conn.execute(f"ALTER TABLE {tabela} ADD COLUMN deletado INTEGER NOT NULL DEFAULT 0")
+    colunas = {row["name"] for row in conn.execute("PRAGMA table_info(clientes)")}
+    if "uuid" not in colunas:
+        conn.execute("ALTER TABLE clientes ADD COLUMN uuid TEXT")
+    for row in conn.execute("SELECT id FROM clientes WHERE uuid IS NULL OR uuid = ''").fetchall():
+        conn.execute("UPDATE clientes SET uuid = ? WHERE id = ?", (uuid_legado_cliente(row["id"]), row["id"]))
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_clientes_uuid ON clientes(uuid)")
+    conn.execute("PRAGMA user_version = 8")
+    conn.commit()
+
+
 def _migrar_schema(conn):
     versao = conn.execute("PRAGMA user_version").fetchone()[0]
     if versao < 2:
@@ -482,6 +531,9 @@ def _migrar_schema(conn):
         versao = 6
     if versao < 7:
         _migrar_v6_para_v7(conn)
+        versao = 7
+    if versao < 8:
+        _migrar_v7_para_v8(conn)
 
 
 def ensure_db():

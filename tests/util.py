@@ -20,6 +20,79 @@ from nucleo import db, sync_config
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# Schema de um banco da versão 6 (antes das alterações de registro e do
+# cargo de gerenciador), fixo aqui para testar as migrações a partir dele.
+SCHEMA_V6 = """
+CREATE TABLE produtos (
+    codigo_barras       TEXT PRIMARY KEY,
+    nome                TEXT NOT NULL,
+    valor               REAL NOT NULL DEFAULT 0,
+    unidade_medida      TEXT NOT NULL DEFAULT 'g',
+    e_caixa             INTEGER NOT NULL DEFAULT 0 CHECK (e_caixa IN (0, 1)),
+    quantidade_pacotes  INTEGER,
+    produto_relacionado TEXT REFERENCES produtos(codigo_barras) ON DELETE SET NULL
+);
+
+CREATE TABLE entradas (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid          TEXT NOT NULL,
+    data_hora     TEXT NOT NULL,
+    codigo_barras TEXT NOT NULL,
+    nome          TEXT NOT NULL,
+    quantidade    INTEGER NOT NULL,
+    usuario       TEXT NOT NULL,
+    origem        TEXT NOT NULL DEFAULT '',
+    sincronizado  INTEGER NOT NULL DEFAULT 1,
+    origem_entrada TEXT NOT NULL DEFAULT '',
+    cliente       TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_entradas_data_hora     ON entradas(data_hora);
+CREATE INDEX idx_entradas_codigo_barras ON entradas(codigo_barras);
+CREATE UNIQUE INDEX idx_entradas_uuid   ON entradas(uuid);
+
+CREATE TABLE saidas (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid          TEXT NOT NULL,
+    data_hora     TEXT NOT NULL,
+    codigo_barras TEXT NOT NULL,
+    nome          TEXT NOT NULL,
+    quantidade    INTEGER NOT NULL,
+    cliente       TEXT NOT NULL DEFAULT '',
+    data_entrega  TEXT NOT NULL DEFAULT '',
+    usuario       TEXT NOT NULL,
+    origem        TEXT NOT NULL DEFAULT '',
+    sincronizado  INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX idx_saidas_data_hora     ON saidas(data_hora);
+CREATE INDEX idx_saidas_codigo_barras ON saidas(codigo_barras);
+CREATE UNIQUE INDEX idx_saidas_uuid   ON saidas(uuid);
+
+CREATE TABLE clientes (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome    TEXT NOT NULL,
+    unidade TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE usuarios (
+    usuario       TEXT PRIMARY KEY,
+    senha_hash    TEXT NOT NULL,
+    salt          TEXT NOT NULL,
+    admin         INTEGER NOT NULL DEFAULT 0 CHECK (admin IN (0, 1)),
+    atualizado_em TEXT NOT NULL DEFAULT '',
+    deletado      INTEGER NOT NULL DEFAULT 0 CHECK (deletado IN (0, 1))
+);
+
+CREATE TABLE movimentos_excluidos (
+    uuid         TEXT PRIMARY KEY,
+    tipo         TEXT NOT NULL CHECK (tipo IN ('entrada', 'saida')),
+    excluido_em  TEXT NOT NULL,
+    usuario      TEXT NOT NULL,
+    sincronizado INTEGER NOT NULL DEFAULT 1
+);
+
+PRAGMA user_version = 6;
+"""
+
 
 def porta_livre():
     with socket.socket() as s:
@@ -41,13 +114,7 @@ def criar_banco_v6(pasta):
     produtos, clientes, usuários e movimentos — como o de uma loja em uso."""
     os.makedirs(pasta, exist_ok=True)
     conn = sqlite3.connect(os.path.join(pasta, "estoque.db"))
-    schema_v6 = (
-        db.SCHEMA_SQL
-        .replace(",\n    alterado_por  TEXT NOT NULL DEFAULT '',\n    alterado_em   TEXT NOT NULL DEFAULT ''", "")
-        .replace(f"PRAGMA user_version = {db.SCHEMA_VERSION_ATUAL}", "PRAGMA user_version = 6")
-    )
-    assert "alterado" not in schema_v6
-    conn.executescript(schema_v6)
+    conn.executescript(SCHEMA_V6)
     salt = "sal"
     for usuario, admin in (("Pedro", 1), ("Ana", 0)):
         conn.execute(

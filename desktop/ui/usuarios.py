@@ -5,15 +5,15 @@ from nucleo import storage
 
 
 class UsuariosFrame(tk.Frame):
-    """Tela de administração de usuários — só acessível a administradores
-    (ver PROTECTED_FRAMES/ADMIN_FRAMES em desktop/__main__.py)."""
+    """Tela de administração de usuários e seus cargos — só acessível a
+    administradores (ver PROTECTED_FRAMES/ADMIN_FRAMES em desktop/__main__.py)."""
 
     def __init__(self, parent, controller):
         super().__init__(parent)
         self.controller = controller
         self.editando_usuario = None
 
-        tk.Label(self, text="Administradores", font=("TkDefaultFont", 16, "bold")).pack(pady=15)
+        tk.Label(self, text="Usuários", font=("TkDefaultFont", 16, "bold")).pack(pady=15)
 
         form = tk.Frame(self)
         form.pack(pady=10)
@@ -31,13 +31,22 @@ class UsuariosFrame(tk.Frame):
         self.senha_entry.grid(row=1, column=1, pady=5)
         self.senha_entry.bind("<Return>", self.on_submit)
 
-        self.admin_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(form, text="Administrador", variable=self.admin_var).grid(
-            row=2, column=0, columnspan=2, pady=(0, 5)
-        )
+        tk.Label(form, text="Cargo:").grid(row=2, column=0, sticky="e", padx=5, pady=5)
+        self.cargo_por_nome = {storage.NOMES_CARGOS[c]: c for c in storage.CARGOS}
+        self.cargo_var = tk.StringVar(value=storage.NOMES_CARGOS[storage.CARGO_COMUM])
+        ttk.Combobox(
+            form, textvariable=self.cargo_var, state="readonly", width=29, values=list(self.cargo_por_nome),
+        ).grid(row=2, column=1, sticky="w", pady=5)
+        tk.Label(
+            form,
+            text="Comum: registra entradas e saídas do estoque.\n"
+                 "Gerenciador(a): também cadastra e remove produtos e clientes.\n"
+                 "Administrador(a): também gerencia usuários, altera e exclui registros.",
+            fg="gray", justify="left",
+        ).grid(row=3, column=0, columnspan=2, sticky="w", padx=5)
 
         botoes_form = tk.Frame(form)
-        botoes_form.grid(row=3, column=0, columnspan=2, pady=12)
+        botoes_form.grid(row=4, column=0, columnspan=2, pady=12)
         self.submit_button = tk.Button(botoes_form, text="Adicionar Usuário", command=self.on_submit)
         self.submit_button.pack(side="left", padx=5)
         self.cancelar_button = tk.Button(botoes_form, text="Cancelar Edição", command=self.on_cancelar_edicao)
@@ -45,12 +54,12 @@ class UsuariosFrame(tk.Frame):
         self.status_label = tk.Label(self, text="", fg="red")
         self.status_label.pack()
 
-        columns = ("usuario", "admin")
+        columns = ("usuario", "cargo")
         self.tree = ttk.Treeview(self, columns=columns, show="headings", height=10)
         self.tree.heading("usuario", text="Usuário")
-        self.tree.heading("admin", text="Administrador")
+        self.tree.heading("cargo", text="Cargo")
         self.tree.column("usuario", width=300)
-        self.tree.column("admin", width=140, anchor="center")
+        self.tree.column("cargo", width=160, anchor="center")
         self.tree.pack(pady=10, fill="both", expand=True, padx=20)
         self.tree.bind("<<TreeviewSelect>>", self.on_select_tree)
 
@@ -69,13 +78,14 @@ class UsuariosFrame(tk.Frame):
         self.tree.delete(*self.tree.get_children())
         usuarios = sorted(storage.listar_usuarios(), key=lambda u: u["usuario"].lower())
         for u in usuarios:
-            self.tree.insert("", "end", iid=u["usuario"], values=(u["usuario"], "Sim" if u["admin"] else "Não"))
+            cargo = storage.NOMES_CARGOS[storage.cargo_do_usuario(u)]
+            self.tree.insert("", "end", iid=u["usuario"], values=(u["usuario"], cargo))
 
     def _resetar_form(self):
         self.editando_usuario = None
         self.usuario_var.set("")
         self.senha_var.set("")
-        self.admin_var.set(False)
+        self.cargo_var.set(storage.NOMES_CARGOS[storage.CARGO_COMUM])
         self.senha_label.config(text="Senha:")
         self.submit_button.config(text="Adicionar Usuário")
         self.cancelar_button.pack_forget()
@@ -102,7 +112,7 @@ class UsuariosFrame(tk.Frame):
         self.editando_usuario = dados["usuario"]
         self.usuario_var.set(dados["usuario"])
         self.senha_var.set("")
-        self.admin_var.set(bool(dados["admin"]))
+        self.cargo_var.set(storage.NOMES_CARGOS[storage.cargo_do_usuario(dados)])
         self.senha_label.config(text="Senha (deixe em branco para manter):")
         self.submit_button.config(text="Salvar Alterações")
         self.cancelar_button.pack(side="left", padx=5)
@@ -115,7 +125,7 @@ class UsuariosFrame(tk.Frame):
     def on_submit(self, event=None):
         usuario = self.usuario_var.get().strip()
         senha = self.senha_var.get()
-        admin = self.admin_var.get()
+        cargo = self.cargo_por_nome[self.cargo_var.get()]
 
         if not usuario:
             self.status_label.config(text="Informe o nome de usuário.", fg="red")
@@ -124,14 +134,14 @@ class UsuariosFrame(tk.Frame):
         try:
             if self.editando_usuario:
                 storage.atualizar_usuario(
-                    self.editando_usuario, novo_usuario=usuario, nova_senha=senha or None, admin=admin
+                    self.editando_usuario, novo_usuario=usuario, nova_senha=senha or None, cargo=cargo
                 )
                 mensagem = f"Usuário '{usuario}' atualizado."
             else:
                 if not senha:
                     self.status_label.config(text="Informe a senha.", fg="red")
                     return "break"
-                storage.criar_usuario(usuario, senha, admin=admin)
+                storage.criar_usuario(usuario, senha, cargo=cargo)
                 mensagem = f"Usuário '{usuario}' adicionado."
         except ValueError as exc:
             self.status_label.config(text=str(exc), fg="red")

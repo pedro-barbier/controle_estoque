@@ -26,6 +26,9 @@ PROTECTED_FRAMES = {
     "UsuariosFrame",
 }
 
+# Exigem, além de login, que o usuário logado seja gerenciador(a) ou administrador(a).
+GERENCIADOR_FRAMES = {"RegistrarProdutoFrame", "RemoverProdutoFrame", "ClientesFrame"}
+
 # Exigem, além de login, que o usuário logado seja administrador.
 ADMIN_FRAMES = {"UsuariosFrame"}
 
@@ -156,8 +159,15 @@ class App(tk.Tk):
     def show_frame(self, name):
         if name in PROTECTED_FRAMES and not self.require_login():
             return
+        if name in GERENCIADOR_FRAMES and not self.usuario_e_gerenciador():
+            messagebox.showerror(
+                "Acesso negado", "Apenas gerenciadores e administradores podem cadastrar ou remover produtos e clientes.",
+            )
+            self.frames["MainMenu"].on_show()
+            return
         if name in ADMIN_FRAMES and not self.usuario_e_admin():
             messagebox.showerror("Acesso negado", "Apenas administradores podem acessar esta tela.")
+            self.frames["MainMenu"].on_show()
             return
         self.current_frame_name = name
         frame = self.frames[name]
@@ -167,6 +177,10 @@ class App(tk.Tk):
 
     def usuario_e_admin(self):
         return bool(self.usuario_logado) and storage.usuario_e_admin(self.usuario_logado)
+
+    def usuario_e_gerenciador(self):
+        """Gerenciador(a) ou administrador(a): pode cadastrar/remover produtos e clientes."""
+        return bool(self.usuario_logado) and storage.usuario_e_gerenciador(self.usuario_logado)
 
     def require_login(self):
         """Garante que há um usuário logado, pedindo login se necessário.
