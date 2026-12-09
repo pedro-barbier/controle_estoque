@@ -16,6 +16,8 @@ entre as máquinas nem HTTPS.
 """
 
 import json
+import logging
+import os
 import socket
 import threading
 from datetime import datetime
@@ -23,12 +25,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from nucleo import storage, sync_config
+from nucleo import db, storage, sync_config
 
 TIMEOUT_SEGUNDOS = 5
 INTERVALO_SYNC_AUTOMATICO_SEGUNDOS = 5 * 60
 
+# Logs do lado principal. O servidor (servidor/__main__.py) mostra no terminal;
+# a versão gráfica não configura logging, então nada aparece por lá.
+log = logging.getLogger("controle_estoque.sync")
+
+ARQUIVO_ULTIMOS_CONTATOS = "ultimas_sincronizacoes.json"
+
 _servidor = None
+_lock_contatos = threading.Lock()
 _parar_sync_periodico = threading.Event()
 _ultimo_resultado = {"quando": None, "ok": None, "mensagem": ""}
 
@@ -41,7 +50,10 @@ class ErroSincronizacao(Exception):
 
 class _SyncHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
-        pass  # silencia o log padrão do http.server no console
+        pass  # silencia o log padrão do http.server; o que interessa vai para `log`
+
+    def _ip_cliente(self):
+        return self.client_address[0] if self.client_address else "?"
 
     def _responder_json(self, status, dados):
         corpo = json.dumps(dados).encode("utf-8")
@@ -52,10 +64,16 @@ class _SyncHandler(BaseHTTPRequestHandler):
         self.wfile.write(corpo)
 
     def do_GET(self):
-        if self.path == "/sync/full":
-            self._responder_json(200, storage.dados_para_sincronizacao())
-        else:
+        if self.path != "/sync/full":
             self._responder_json(404, {"erro": "não encontrado"})
+            return
+        try:
+            dados = storage.dados_para_sincronizacao()
+        except Exception:
+            log.exception("Erro ao montar os dados para %s", self._ip_cliente())
+            self._responder_json(500, {"erro": "erro interno na máquina principal"})
+            return
+        self._responder_json(200, dados)
 
     def do_POST(self):
         if self.path != "/sync/push":
@@ -66,12 +84,60 @@ class _SyncHandler(BaseHTTPRequestHandler):
         try:
             dados = json.loads(corpo.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
+            log.warning("Envio inválido recebido de %s", self._ip_cliente())
             self._responder_json(400, {"erro": "corpo inválido"})
             return
-        storage.mesclar_usuarios(dados.get("usuarios", []))
-        storage.aplicar_exclusoes_recebidas(dados.get("exclusoes", []))
-        resultado = storage.registrar_movimentos_recebidos(dados.get("entradas", []), dados.get("saidas", []))
+        maquina = str(dados.get("maquina") or "").strip() or self._ip_cliente()
+        try:
+            storage.mesclar_usuarios(dados.get("usuarios", []))
+            storage.aplicar_exclusoes_recebidas(dados.get("exclusoes", []))
+            resultado = storage.registrar_movimentos_recebidos(dados.get("entradas", []), dados.get("saidas", []))
+        except Exception:
+            log.exception("Erro ao aplicar a sincronização de %s (%s)", maquina, self._ip_cliente())
+            self._responder_json(500, {"erro": "erro interno na máquina principal"})
+            return
+        log.info(
+            "Sincronização de %s (%s): %d entrada(s) nova(s), %d saída(s) nova(s), %d exclusão(ões).",
+            maquina, self._ip_cliente(), resultado["entradas_recebidas"], resultado["saidas_recebidas"],
+            len(dados.get("exclusoes", [])),
+        )
+        _registrar_contato(maquina, self._ip_cliente())
         self._responder_json(200, resultado)
+
+
+def _caminho_ultimos_contatos():
+    return os.path.join(db.DATA_DIR, ARQUIVO_ULTIMOS_CONTATOS)
+
+
+def _registrar_contato(maquina, ip):
+    """Guarda quando cada máquina sincronizou pela última vez (mostrado em
+    `python -m servidor status`). Falhar aqui nunca derruba a sincronização."""
+    with _lock_contatos:
+        contatos = ultimos_contatos()
+        contatos[maquina] = {"ip": ip, "quando": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+        try:
+            with open(_caminho_ultimos_contatos(), "w", encoding="utf-8") as f:
+                json.dump(contatos, f, ensure_ascii=False, indent=2)
+        except OSError:
+            log.warning("Não foi possível gravar %s", _caminho_ultimos_contatos())
+
+
+def ultimos_contatos():
+    """dict nome da máquina -> {"ip", "quando"} da última sincronização recebida."""
+    try:
+        with open(_caminho_ultimos_contatos(), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+class _ServidorSync(ThreadingHTTPServer):
+    # O http.server liga SO_REUSEADDR, e no Windows essa opção deixa um
+    # segundo processo abrir a mesma porta sem erro — duas principais no ar,
+    # cada uma recebendo parte das sincronizações. No Linux ela só permite
+    # reabrir a porta logo após reiniciar, que é o que se quer.
+    allow_reuse_address = os.name != "nt"
+    daemon_threads = True
 
 
 def iniciar_servidor(porta):
@@ -79,8 +145,17 @@ def iniciar_servidor(porta):
     global _servidor
     if _servidor is not None:
         return
-    _servidor = ThreadingHTTPServer(("0.0.0.0", porta), _SyncHandler)
+    _servidor = _ServidorSync(("0.0.0.0", porta), _SyncHandler)
     threading.Thread(target=_servidor.serve_forever, daemon=True).start()
+
+
+def parar_servidor():
+    global _servidor
+    if _servidor is None:
+        return
+    _servidor.shutdown()
+    _servidor.server_close()
+    _servidor = None
 
 
 def obter_ip_local():
@@ -125,6 +200,7 @@ def sincronizar(ip, porta):
     base = f"http://{ip}:{porta}"
     with storage.lock_sincronizacao:
         pendentes = storage.movimentos_pendentes()
+        pendentes["maquina"] = sync_config.nome_desta_maquina()
         envio = _requisicao_json(f"{base}/sync/push", dados=pendentes)
         dados_completos = _requisicao_json(f"{base}/sync/full")
         storage.aplicar_dados_sincronizados(dados_completos)

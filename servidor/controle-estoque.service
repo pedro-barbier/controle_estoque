@@ -1,0 +1,19 @@
+# Serviço systemd do servidor do Controle de Estoque (alternativa ao tmux).
+# Instalação: ver docs/DEPLOY-servidor.md.
+[Unit]
+Description=Controle de Estoque - servidor (maquina principal)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=estoque
+WorkingDirectory=/opt/controle_estoque
+Environment=PYTHONUNBUFFERED=1
+Environment=CONTROLE_ESTOQUE_DADOS=/var/lib/controle-estoque
+ExecStart=/usr/bin/python3 -m servidor iniciar
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

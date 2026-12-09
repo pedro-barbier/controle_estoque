@@ -45,6 +45,33 @@ _USUARIOS_INICIAIS = [
     ("Pedro", "#200089pHB"),
 ]
 
+# Um banco novo cria os usuários acima. O servidor desliga isso
+# (servidor/__main__.py): lá o primeiro administrador é criado pela linha de
+# comando, sem senha escrita no código.
+SEMEAR_USUARIOS_INICIAIS = True
+
+
+def definir_pasta_dados(pasta):
+    """Troca a pasta onde ficam estoque.db e sync_config.json (o servidor
+    aceita uma pasta própria, ex.: /var/lib/controle-estoque). Fecha a conexão
+    da thread atual, para a próxima já abrir o banco da pasta nova."""
+    global DATA_DIR, DB_PATH, PRODUTOS_CSV, ENTRADAS_CSV, SAIDAS_CSV, CLIENTES_CSV, USUARIOS_CSV
+    DATA_DIR = os.path.abspath(pasta)
+    DB_PATH = os.path.join(DATA_DIR, "estoque.db")
+    PRODUTOS_CSV = os.path.join(DATA_DIR, "produtos.csv")
+    ENTRADAS_CSV = os.path.join(DATA_DIR, "entradas_estoque.csv")
+    SAIDAS_CSV = os.path.join(DATA_DIR, "saidas_estoque.csv")
+    CLIENTES_CSV = os.path.join(DATA_DIR, "clientes.csv")
+    USUARIOS_CSV = os.path.join(DATA_DIR, "usuarios.csv")
+    fechar_conexao()
+
+
+def fechar_conexao():
+    conn = getattr(_local, "conn", None)
+    if conn is not None:
+        conn.close()
+        _local.conn = None
+
 SCHEMA_SQL = """
 CREATE TABLE produtos (
     codigo_barras       TEXT PRIMARY KEY,
@@ -301,7 +328,8 @@ def _construir_banco_novo():
 
         total_usuarios = conn.execute("SELECT COUNT(*) FROM usuarios").fetchone()[0]
         if total_usuarios == 0:
-            _seed_usuarios_iniciais(conn)
+            if SEMEAR_USUARIOS_INICIAIS:
+                _seed_usuarios_iniciais(conn)
         else:
             # usuarios.csv legado não tinha o conceito de admin — Pedro é sempre admin.
             conn.execute("UPDATE usuarios SET admin = 1 WHERE lower(usuario) = 'pedro'")

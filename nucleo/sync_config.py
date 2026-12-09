@@ -12,7 +12,12 @@ import socket
 
 from nucleo import db
 
-CONFIG_PATH = os.path.join(db.DATA_DIR, "sync_config.json")
+
+
+def caminho_config():
+    """Sempre ao lado do banco — segue `db.definir_pasta_dados`."""
+    return os.path.join(db.DATA_DIR, "sync_config.json")
+
 
 PAPEL_ISOLADO = "isolado"
 PAPEL_PRINCIPAL = "principal"
@@ -28,10 +33,10 @@ PADRAO = {
 
 
 def carregar():
-    if not os.path.exists(CONFIG_PATH):
+    if not os.path.exists(caminho_config()):
         return dict(PADRAO)
     try:
-        with open(CONFIG_PATH, encoding="utf-8") as f:
+        with open(caminho_config(), encoding="utf-8") as f:
             dados = json.load(f)
     except (json.JSONDecodeError, OSError):
         return dict(PADRAO)
@@ -44,7 +49,7 @@ def salvar(config):
     os.makedirs(db.DATA_DIR, exist_ok=True)
     atual = dict(PADRAO)
     atual.update({chave: valor for chave, valor in config.items() if chave in PADRAO})
-    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+    with open(caminho_config(), "w", encoding="utf-8") as f:
         json.dump(atual, f, ensure_ascii=False, indent=2)
 
 
