@@ -3,7 +3,7 @@ from datetime import datetime
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from nucleo import storage
+from nucleo import storage, sync
 from desktop.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra, manter_foco
 
 
@@ -214,6 +214,7 @@ class SaidaEstoqueFrame(tk.Frame):
             return
         itens = storage.expandir_itens_pendentes(self.pendentes)
         storage.registrar_saida(itens, cliente, data_entrega, self.controller.usuario_logado)
+        sync.sincronizar_em_segundo_plano()
         messagebox.showinfo("Sucesso", "Saída registrada com sucesso.")
         self.reset()
         self.show_scan_step()

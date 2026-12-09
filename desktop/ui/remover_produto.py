@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import messagebox
 
-from nucleo import storage
+from nucleo import storage, sync
 
 
 class RemoverProdutoFrame(tk.Frame):
@@ -89,6 +89,7 @@ class RemoverProdutoFrame(tk.Frame):
             return
         if messagebox.askyesno("Confirmar", f"Remover o produto '{self.produto_atual['nome']}' do cadastro?"):
             storage.remover_produto(self.produto_atual["codigo_barras"])
+            sync.sincronizar_em_segundo_plano()
             messagebox.showinfo("Sucesso", "Produto removido do cadastro.")
             self.reset()
             self.barcode_entry.focus_set()

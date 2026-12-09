@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from nucleo import storage
+from nucleo import storage, sync
 from desktop.ui.ui_utils import habilitar_busca_por_letra
 
 
@@ -203,6 +203,7 @@ class RegistrarProdutoFrame(tk.Frame):
         storage.adicionar_produto(
             self.codigo_atual, nome, valor_val, unidade, e_caixa, qtd if e_caixa else "", produto_relacionado,
         )
+        sync.sincronizar_em_segundo_plano()
         messagebox.showinfo("Sucesso", f"Produto '{nome}' cadastrado com sucesso.")
         self.reset()
         self.barcode_entry.focus_set()

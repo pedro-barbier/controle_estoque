@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from nucleo import storage
+from nucleo import storage, sync
 from desktop.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra, manter_foco
 
 
@@ -232,6 +232,7 @@ class EntradaEstoqueFrame(tk.Frame):
             return
         itens = storage.expandir_itens_pendentes(self.pendentes)
         storage.registrar_entrada(itens, origem, cliente, self.controller.usuario_logado)
+        sync.sincronizar_em_segundo_plano()
         messagebox.showinfo("Sucesso", "Produtos adicionados ao estoque.")
         self.reset()
         self.show_scan_step()

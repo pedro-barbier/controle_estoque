@@ -54,7 +54,8 @@ class TesteVersao(_Base):
             with self.assertRaises(HTTPError) as erro:
                 urlopen(req, timeout=5)
             self.assertEqual(erro.exception.code, 426)
-            self.assertIn("Atualize", json.loads(erro.exception.read().decode("utf-8"))["erro"])
+            with erro.exception:
+                self.assertIn("Atualize", json.loads(erro.exception.read().decode("utf-8"))["erro"])
 
     def test_principal_antiga_nao_recebe_o_envio(self):
         recebidos = []

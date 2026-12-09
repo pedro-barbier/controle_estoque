@@ -32,3 +32,20 @@ Em desenvolvimento, os dados ficam em `data/estoque.db` na raiz do repositório.
 ## Instalação
 
 - Máquinas da loja (Windows): [docs/DEPLOY-desktop.md](docs/DEPLOY-desktop.md)
+- Servidor (máquina principal, container Ubuntu no Proxmox):
+  [docs/DEPLOY-servidor.md](docs/DEPLOY-servidor.md)
+
+## Sincronização
+
+Uma máquina principal (o servidor) guarda o estoque de referência; as máquinas
+da loja são secundárias, enviam seus lançamentos logo após cada gravação e
+recebem de volta o estoque completo. Entradas, saídas, usuários, produtos e
+clientes vão nos dois sentidos; em conflito vale a alteração mais recente.
+A principal só aceita máquinas na mesma versão do protocolo e com a chave de
+acesso configurada, e não sincroniza com o banco vazio.
+
+## Testes
+
+```bash
+python -m unittest discover -s tests -t .
+```

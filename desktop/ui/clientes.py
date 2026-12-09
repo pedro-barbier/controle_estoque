@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from nucleo import storage
+from nucleo import storage, sync
 
 
 class ClientesFrame(tk.Frame):
@@ -77,6 +77,7 @@ class ClientesFrame(tk.Frame):
             self.status_label.config(text="Esse cliente (com essa unidade) já está cadastrado.", fg="red")
             return "break"
         storage.adicionar_cliente(nome, unidade)
+        sync.sincronizar_em_segundo_plano()
         self.nome_var.set("")
         self.unidade_var.set("")
         self.status_label.config(text=f"Cliente '{nome}' adicionado.", fg="green")
@@ -99,6 +100,7 @@ class ClientesFrame(tk.Frame):
         nome_completo = storage.nome_completo_cliente(cliente)
         if messagebox.askyesno("Confirmar", f"Remover o cliente '{nome_completo}' do cadastro?"):
             storage.remover_cliente(cliente_id)
+            sync.sincronizar_em_segundo_plano()
             self.status_label.config(text=f"Cliente '{nome_completo}' removido.", fg="green")
             self.refresh_tree()
 

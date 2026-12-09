@@ -140,8 +140,8 @@ def cmd_status(args):
     if storage.banco_vazio():
         print("ATENÇÃO:         banco vazio — as máquinas da loja são recusadas (ver iniciar --permitir-banco-vazio)")
     print()
-    print(f"Produtos:        {contar('SELECT COUNT(*) FROM produtos')}")
-    print(f"Clientes:        {contar('SELECT COUNT(*) FROM clientes')}")
+    print(f"Produtos:        {contar('SELECT COUNT(*) FROM produtos WHERE deletado = 0')}")
+    print(f"Clientes:        {contar('SELECT COUNT(*) FROM clientes WHERE deletado = 0')}")
     print(f"Entradas:        {contar('SELECT COUNT(*) FROM entradas')}")
     print(f"Saídas:          {contar('SELECT COUNT(*) FROM saidas')}")
     usuarios = storage.listar_usuarios()

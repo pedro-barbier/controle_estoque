@@ -327,9 +327,34 @@ def sincronizar_conforme_config():
         pass
 
 
+_sync_pedido = threading.Event()
+_sync_em_andamento = threading.Lock()
+
+
 def sincronizar_em_segundo_plano():
-    """Como `sincronizar_conforme_config`, numa thread, sem travar a janela."""
-    threading.Thread(target=sincronizar_conforme_config, daemon=True).start()
+    """Como `sincronizar_conforme_config`, numa thread, sem travar a janela.
+
+    Chamado logo após cada gravação (entrada, saída, alteração, cadastro...),
+    para a principal receber os dados na hora. Pedidos feitos enquanto uma
+    sincronização está em andamento viram uma única rodada extra no fim dela,
+    em vez de uma thread por gravação."""
+    _sync_pedido.set()
+    if not _sync_em_andamento.acquire(blocking=False):
+        return  # a thread em andamento faz mais uma rodada
+
+    def _rodar():
+        while True:
+            try:
+                while _sync_pedido.is_set():
+                    _sync_pedido.clear()
+                    sincronizar_conforme_config()
+            finally:
+                _sync_em_andamento.release()
+            # Um pedido pode ter chegado entre o último is_set() e o release().
+            if not _sync_pedido.is_set() or not _sync_em_andamento.acquire(blocking=False):
+                return
+
+    threading.Thread(target=_rodar, daemon=True).start()
 
 
 def iniciar_sync_periodico(intervalo=INTERVALO_SYNC_AUTOMATICO_SEGUNDOS):

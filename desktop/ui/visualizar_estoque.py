@@ -1,3 +1,4 @@
+import threading
 from datetime import datetime
 
 import tkinter as tk
@@ -5,7 +6,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from openpyxl import Workbook
 
-from nucleo import storage
+from nucleo import storage, sync, sync_config
 from desktop.ui.alterar_movimento_dialog import COR_ALTERAR, COR_ALTERAR_ATIVO, AlterarMovimentoDialog
 from desktop.ui.confirmar_exclusao_dialog import ConfirmarExclusaoDialog
 from desktop.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra
@@ -106,6 +107,11 @@ class VisualizarEstoqueFrame(tk.Frame):
             fg="white", bg="#b03a2e", activeforeground="white", activebackground="#922b21",
         ).pack(side="left", padx=5)
 
+        # Numa secundária, mostra se a lista já tem os registros mais recentes
+        # da principal (ver _buscar_atualizacoes).
+        self.atualizacao_label = tk.Label(self, text="", fg="gray")
+        self.atualizacao_label.pack()
+
         # selectmode="extended": Ctrl+clique (e Shift+clique) seleciona vários registros.
         self.tree = ttk.Treeview(
             self, columns=COLUNAS_MOVIMENTOS, show="headings", height=14, selectmode="extended",
@@ -118,6 +124,46 @@ class VisualizarEstoqueFrame(tk.Frame):
 
     def on_show(self):
         self.limpar_filtros()
+        self._buscar_atualizacoes()
+
+    def _buscar_atualizacoes(self):
+        """Numa secundária, sincroniza ao abrir a tela (sem travar a janela) e
+        recarrega a lista, mantendo os filtros, com o que veio da principal."""
+        config = sync_config.carregar()
+        if config["papel"] != sync_config.PAPEL_SECUNDARIA:
+            self.atualizacao_label.config(text="")
+            return
+        self.atualizacao_label.config(text="Buscando registros mais recentes da máquina principal...", fg="gray")
+        resultado = {}
+
+        def rodar():
+            try:
+                sync.sincronizar_e_registrar(config["principal_ip"], config["principal_porta"])
+            except sync.ErroSincronizacao as exc:
+                resultado["erro"] = str(exc)
+            resultado["fim"] = True
+
+        def verificar():
+            if not resultado.get("fim"):
+                self.after(200, verificar)
+                return
+            if self.controller.current_frame_name != "VisualizarEstoqueFrame":
+                return
+            if "erro" in resultado:
+                self.atualizacao_label.config(
+                    text=f"Mostrando os dados desta máquina — sem contato com a principal: {resultado['erro']}",
+                    fg="#b03a2e",
+                )
+                return
+            self._popular_produtos()
+            self._popular_clientes()
+            self.aplicar_filtros()
+            self.atualizacao_label.config(
+                text=f"Atualizado com a máquina principal às {datetime.now():%H:%M}.", fg="gray",
+            )
+
+        threading.Thread(target=rodar, daemon=True).start()
+        self.after(200, verificar)
 
     def limpar_filtros(self):
         self._popular_produtos()
@@ -294,6 +340,7 @@ class VisualizarEstoqueFrame(tk.Frame):
             return
 
         excluidos = storage.excluir_movimentos(selecionados, self.controller.usuario_logado)
+        sync.sincronizar_em_segundo_plano()
         self.aplicar_filtros()
         messagebox.showinfo("Exclusão", f"{excluidos} registro(s) excluído(s) do estoque.")
 
@@ -342,6 +389,7 @@ class VisualizarEstoqueFrame(tk.Frame):
             self.aplicar_filtros()
             return
 
+        sync.sincronizar_em_segundo_plano()
         self.aplicar_filtros()
         self._selecionar_movimento(movimento["uuid"])
         messagebox.showinfo("Alteração", "Registro alterado com sucesso.")

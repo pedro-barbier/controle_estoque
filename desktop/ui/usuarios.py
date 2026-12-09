@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from nucleo import storage
+from nucleo import storage, sync
 
 
 class UsuariosFrame(tk.Frame):
@@ -147,6 +147,7 @@ class UsuariosFrame(tk.Frame):
             self.status_label.config(text=str(exc), fg="red")
             return "break"
 
+        sync.sincronizar_em_segundo_plano()
         self._resetar_form()
         self.status_label.config(text=mensagem, fg="green")
         self.refresh_tree()
@@ -171,6 +172,7 @@ class UsuariosFrame(tk.Frame):
         except ValueError as exc:
             messagebox.showerror("Ação não permitida", str(exc))
             return
+        sync.sincronizar_em_segundo_plano()
         self._resetar_form()
         self.status_label.config(text=f"Usuário '{usuario}' removido.", fg="green")
         self.refresh_tree()
