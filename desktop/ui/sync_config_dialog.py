@@ -79,6 +79,21 @@ class SyncConfigDialog(tk.Toplevel):
         )
         self.ip_local_label = tk.Label(self.frame_principal, text="", fg="gray")
         self.ip_local_label.grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 0))
+        self.chave_var = tk.StringVar(value=config["chave"])
+        tk.Label(self.frame_principal, text="Chave de acesso (opcional):").grid(
+            row=2, column=0, sticky="e", padx=(0, 5), pady=(5, 0)
+        )
+        tk.Entry(self.frame_principal, textvariable=self.chave_var, width=16).grid(
+            row=2, column=1, sticky="w", pady=(5, 0)
+        )
+        # Com o servidor no Proxmox, todas as máquinas da loja são secundárias:
+        # uma segunda principal dividiria as sincronizações entre as duas.
+        tk.Label(
+            self.frame_principal,
+            text="Atenção: se a loja usa o servidor, nenhuma máquina da loja deve ser Principal —\n"
+                 "configure todas como Secundária, apontando para o IP do servidor.",
+            fg="#b03a2e", justify="left",
+        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         self.frame_secundaria = tk.Frame(conteudo)
         tk.Label(self.frame_secundaria, text="IP da máquina principal:").grid(row=0, column=0, sticky="e", padx=(0, 5))
@@ -96,6 +111,17 @@ class SyncConfigDialog(tk.Toplevel):
         tk.Entry(self.frame_secundaria, textvariable=self.nome_maquina_var, width=16).grid(
             row=2, column=1, sticky="w", pady=(5, 0)
         )
+        tk.Label(self.frame_secundaria, text="Chave de acesso:").grid(
+            row=3, column=0, sticky="e", padx=(0, 5), pady=(5, 0)
+        )
+        tk.Entry(self.frame_secundaria, textvariable=self.chave_var, width=16).grid(
+            row=3, column=1, sticky="w", pady=(5, 0)
+        )
+        tk.Label(
+            self.frame_secundaria,
+            text="A chave aparece no servidor com: python -m servidor chave",
+            fg="gray",
+        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(2, 0))
 
         self.frame_principal.grid(row=linha, column=0, columnspan=2, padx=20, pady=(10, 0), sticky="w")
         self.frame_secundaria.grid(row=linha, column=0, columnspan=2, padx=20, pady=(10, 0), sticky="w")
@@ -181,6 +207,7 @@ class SyncConfigDialog(tk.Toplevel):
             "principal_ip": self.principal_ip_var.get().strip(),
             "principal_porta": principal_porta,
             "nome_maquina": self.nome_maquina_var.get().strip(),
+            "chave": self.chave_var.get().strip(),
         }
         mudou_sync = nova_config != {chave: sync_config.carregar().get(chave) for chave in nova_config}
 

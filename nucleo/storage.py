@@ -406,13 +406,30 @@ def expandir_itens_pendentes(pendentes):
     return list(agregados.values())
 
 
-def resetar_estoque():
-    """Apaga todo o histórico de entradas e saídas de estoque, mantendo os produtos cadastrados."""
+def resetar_estoque(usuario):
+    """Apaga todo o histórico de entradas e saídas, mantendo produtos e clientes.
+
+    É uma exclusão de todos os registros (ver `excluir_movimentos`), e não um
+    DELETE direto: assim o reset feito em qualquer máquina chega às outras na
+    sincronização, e uma secundária não traz os registros de volta. Retorna
+    quantos registros foram excluídos.
+    """
+    movimentos = [{"tipo": m["tipo"], "uuid": m["uuid"]} for m in listar_movimentos()]
+    return excluir_movimentos(movimentos, usuario)
+
+
+def banco_vazio():
+    """True se o banco não tem nenhum produto, cliente ou movimentação (nem
+    removidos/excluídos) — o estado de uma instalação nova. Uma principal assim
+    não sincroniza (ver nucleo/sync.py): o envio de uma secundária seria
+    mesclado, mas a cópia completa devolvida em seguida apagaria o histórico
+    dela."""
     ensure_files()
     conn = db.get_connection()
-    conn.execute("DELETE FROM entradas")
-    conn.execute("DELETE FROM saidas")
-    conn.commit()
+    return all(
+        conn.execute(f"SELECT 1 FROM {tabela} LIMIT 1").fetchone() is None
+        for tabela in ("produtos", "clientes", "entradas", "saidas", "movimentos_excluidos")
+    )
 
 
 @_com_lock_sincronizacao

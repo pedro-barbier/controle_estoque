@@ -30,8 +30,6 @@ class MainMenu(tk.Frame):
         self.sync_button.pack(side="left", padx=(0, 5))
         tk.Button(sync_frame, text="Configurar Sincronização", command=self.on_configurar_sync).pack(side="left")
 
-        e_secundaria = sync_config.carregar()["papel"] == sync_config.PAPEL_SECUNDARIA
-
         # Os botões de cadastro de produtos e clientes só aparecem para
         # gerenciadores e administradores (controle_estoque-dem.3), em
         # qualquer máquina. Todos ficam criados e são mostrados/escondidos em
@@ -58,7 +56,6 @@ class MainMenu(tk.Frame):
         # sempre criados, mas escondidos/mostrados em _atualizar_visibilidade,
         # já que o status de admin do usuário logado só é conhecido em tempo de
         # execução (e muda quando alguém troca de usuário).
-        self.e_secundaria = e_secundaria
         self.admin_frame = tk.Frame(self)
         self.admin_frame.pack(pady=(20, 8))
         self.usuarios_button = tk.Button(
@@ -90,7 +87,7 @@ class MainMenu(tk.Frame):
         self.reset_button.pack_forget()
         if e_admin:
             self.usuarios_button.pack(pady=(0, 8))
-        if e_admin and not self.e_secundaria:
+        if e_admin:
             self.reset_button.pack(pady=(0, 8))
 
     def _atualizar_status_usuario(self):
@@ -173,13 +170,38 @@ class MainMenu(tk.Frame):
             messagebox.showerror("Acesso negado", "Apenas administradores podem resetar o estoque.")
             self._atualizar_visibilidade()
             return
+        config = sync_config.carregar()
+        secundaria = config["papel"] == sync_config.PAPEL_SECUNDARIA
+        if secundaria:
+            # O reset exclui os registros que esta máquina conhece: antes,
+            # busca os mais recentes da principal para não deixar nenhum de fora.
+            try:
+                sync.sincronizar_e_registrar(config["principal_ip"], config["principal_porta"])
+            except sync.ErroSincronizacao as exc:
+                messagebox.showerror(
+                    "Resetar Estoque",
+                    f"Não foi possível sincronizar com a máquina principal antes do reset:\n{exc}\n\n"
+                    "O estoque não foi resetado. Tente de novo quando a principal estiver acessível.",
+                )
+                self._atualizar_status_sync()
+                return
         if not messagebox.askyesno(
             "Resetar Estoque",
-            "Isso vai apagar TODO o histórico de entradas e saídas do estoque "
-            "(as quantidades em estoque voltarão a zero). Os produtos cadastrados "
-            "serão mantidos.\n\nEsta ação não pode ser desfeita. Deseja continuar?",
+            "Isso vai apagar TODO o histórico de entradas e saídas do estoque, em todas as "
+            "máquinas (as quantidades em estoque voltarão a zero). Os produtos e clientes "
+            "cadastrados serão mantidos.\n\nEsta ação não pode ser desfeita. Deseja continuar?",
             icon="warning",
         ):
             return
-        storage.resetar_estoque()
-        messagebox.showinfo("Estoque resetado", "O histórico de entradas e saídas foi apagado.")
+        excluidos = storage.resetar_estoque(self.controller.usuario_logado)
+        mensagem = f"O histórico de entradas e saídas foi apagado ({excluidos} registro(s))."
+        if secundaria:
+            try:
+                sync.sincronizar_e_registrar(config["principal_ip"], config["principal_porta"])
+            except sync.ErroSincronizacao as exc:
+                mensagem += (
+                    f"\n\nNão foi possível enviar o reset à máquina principal agora ({exc}). "
+                    "Ele será enviado na próxima sincronização."
+                )
+            self._atualizar_status_sync()
+        messagebox.showinfo("Estoque resetado", mensagem)

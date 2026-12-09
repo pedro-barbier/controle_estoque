@@ -8,6 +8,7 @@ pode ser sobrescrita quando os dados são substituídos por uma sincronização
 
 import json
 import os
+import secrets
 import socket
 
 from nucleo import db
@@ -29,7 +30,18 @@ PADRAO = {
     "principal_ip": "",
     "principal_porta": 8765,
     "nome_maquina": "",
+    # Chave de acesso combinada entre a principal e as secundárias (ver
+    # nucleo/sync.py). Na principal, vazia = não exige chave.
+    "chave": "",
 }
+
+_ALFABETO_CHAVE = "abcdefghjkmnpqrstuvwxyz23456789"  # sem letras/números parecidos (l/1, o/0, i)
+
+
+def gerar_chave():
+    """Chave nova no formato xxxx-xxxx-xxxx, fácil de digitar nas máquinas da loja."""
+    caracteres = "".join(secrets.choice(_ALFABETO_CHAVE) for _ in range(12))
+    return "-".join(caracteres[i:i + 4] for i in range(0, 12, 4))
 
 
 def carregar():

@@ -60,7 +60,11 @@ def cmd_iniciar(args):
     config.update(papel=sync_config.PAPEL_PRINCIPAL, porta_servidor=porta)
     if not config["nome_maquina"]:
         config["nome_maquina"] = "Servidor"
+    chave_nova = not config["chave"]
+    if chave_nova:
+        config["chave"] = sync_config.gerar_chave()
     sync_config.salvar(config)
+    sync.PERMITIR_BANCO_VAZIO = args.permitir_banco_vazio
 
     try:
         sync.iniciar_servidor(porta)
@@ -76,6 +80,16 @@ def cmd_iniciar(args):
     log.info("Controle de Estoque — servidor (máquina principal) no ar.")
     log.info("Dados em %s", db.DATA_DIR)
     log.info("Escutando na porta %d. IP para configurar nas máquinas da loja: %s", porta, sync.obter_ip_local())
+    log.info("Chave de acesso%s: %s", " (gerada agora)" if chave_nova else "", config["chave"])
+    if storage.banco_vazio():
+        if args.permitir_banco_vazio:
+            log.warning("Banco vazio: sincronizações liberadas por --permitir-banco-vazio (instalação nova).")
+        else:
+            log.warning(
+                "O banco está vazio: as máquinas da loja serão recusadas, para não perderem o histórico. "
+                "Copie o estoque.db da principal anterior para %s (ver docs/DEPLOY-servidor.md) ou, "
+                "numa loja nova, inicie com --permitir-banco-vazio.", db.DATA_DIR,
+            )
     if not _admins():
         log.warning(
             "Nenhum administrador cadastrado. Crie um com: python -m servidor usuarios criar NOME --cargo administrador"
@@ -122,6 +136,9 @@ def cmd_status(args):
     print(f"Banco:           {db.DB_PATH} ({os.path.getsize(db.DB_PATH) / 1024:.0f} KB, "
           f"versão {contar('PRAGMA user_version')})")
     print(f"Servidor:        {'no ar' if no_ar else 'PARADO'} na porta {porta} (IP {sync.obter_ip_local()})")
+    print(f"Chave de acesso: {config['chave'] or '(ainda não gerada: é criada no primeiro iniciar)'}")
+    if storage.banco_vazio():
+        print("ATENÇÃO:         banco vazio — as máquinas da loja são recusadas (ver iniciar --permitir-banco-vazio)")
     print()
     print(f"Produtos:        {contar('SELECT COUNT(*) FROM produtos')}")
     print(f"Clientes:        {contar('SELECT COUNT(*) FROM clientes')}")
@@ -203,6 +220,21 @@ def cmd_usuarios_remover(args):
     print(f"Usuário '{args.nome}' removido.")
 
 
+# --- chave -------------------------------------------------------------------
+
+def cmd_chave(args):
+    config = sync_config.carregar()
+    if args.nova or not config["chave"]:
+        config["chave"] = sync_config.gerar_chave()
+        sync_config.salvar(config)
+        print(f"Nova chave de acesso: {config['chave']}")
+        print("Informe-a em Configurar Sincronização em cada máquina da loja.")
+        if _servidor_respondendo(config["porta_servidor"]):
+            print("O servidor em execução já passa a exigir a chave nova.")
+    else:
+        print(config["chave"])
+
+
 # --- backup ------------------------------------------------------------------
 
 def cmd_backup(args):
@@ -229,7 +261,15 @@ def montar_parser():
 
     p = comandos.add_parser("iniciar", help="sobe o servidor e fica rodando (Ctrl+C para encerrar)")
     p.add_argument("--porta", type=int, help="porta da sincronização (padrão: a configurada, ou 8765)")
+    p.add_argument(
+        "--permitir-banco-vazio", action="store_true",
+        help="aceita sincronizar com o banco vazio (só numa loja nova, sem dados em nenhuma máquina)",
+    )
     p.set_defaults(funcao=cmd_iniciar)
+
+    p = comandos.add_parser("chave", help="mostra a chave de acesso das máquinas da loja")
+    p.add_argument("--nova", action="store_true", help="gera uma chave nova (a antiga deixa de valer)")
+    p.set_defaults(funcao=cmd_chave)
 
     comandos.add_parser("status", help="mostra o estado do servidor, do banco e das sincronizações") \
         .set_defaults(funcao=cmd_status)

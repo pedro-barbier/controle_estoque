@@ -15,6 +15,7 @@ Pensado para uma rede local confiável (wifi da loja); não há autenticação
 entre as máquinas nem HTTPS.
 """
 
+import hmac
 import json
 import logging
 import os
@@ -28,6 +29,18 @@ from urllib.request import Request, urlopen
 from nucleo import db, storage, sync_config
 
 TIMEOUT_SEGUNDOS = 5
+
+# Versão do protocolo de sincronização. Muda quando o que trafega muda de
+# formato (ex.: v2 trouxe cargos, produtos/clientes nos dois sentidos e
+# alterações de registro): máquinas em versões diferentes se recusam a
+# sincronizar, em vez de uma descartar em silêncio o que não entende.
+PROTOCOLO_VERSAO = 2
+CABECALHO_PROTOCOLO = "X-Controle-Estoque-Protocolo"
+CABECALHO_CHAVE = "X-Controle-Estoque-Chave"
+
+# Lado principal: recusa sincronizar enquanto o banco estiver vazio (ver
+# `storage.banco_vazio`). O servidor libera com --permitir-banco-vazio.
+PERMITIR_BANCO_VAZIO = False
 INTERVALO_SYNC_AUTOMATICO_SEGUNDOS = 5 * 60
 
 # Logs do lado principal. O servidor (servidor/__main__.py) mostra no terminal;
@@ -63,9 +76,44 @@ class _SyncHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(corpo)
 
+    def _recusar_se_preciso(self):
+        """Confere versão, chave de acesso e banco vazio antes de sincronizar.
+        Responde com o erro e retorna True se a requisição foi recusada."""
+        versao = self.headers.get(CABECALHO_PROTOCOLO, "")
+        if versao != str(PROTOCOLO_VERSAO):
+            log.warning("Recusada sincronização de %s: versão %s do programa (aqui: %s).",
+                        self._ip_cliente(), versao or "antiga", PROTOCOLO_VERSAO)
+            self._responder_json(426, {"erro": (
+                "Esta máquina está numa versão do programa diferente da máquina principal. "
+                "Atualize o programa em todas as máquinas."
+            )})
+            return True
+        chave = sync_config.carregar()["chave"]
+        if chave and not hmac.compare_digest(self.headers.get(CABECALHO_CHAVE, ""), chave):
+            log.warning("Recusada sincronização de %s: chave de acesso incorreta.", self._ip_cliente())
+            self._responder_json(401, {"erro": (
+                "Chave de acesso incorreta. Confira a chave em Configurar Sincronização "
+                "(no servidor, ela aparece com: python -m servidor chave)."
+            )})
+            return True
+        if not PERMITIR_BANCO_VAZIO and storage.banco_vazio():
+            log.warning("Recusada sincronização de %s: o banco da principal está vazio.", self._ip_cliente())
+            self._responder_json(409, {"erro": (
+                "A máquina principal está com o banco de dados vazio. Para não apagar os dados das "
+                "outras máquinas, ela não sincroniza assim: copie para ela o estoque.db da principal "
+                "anterior (ver docs/DEPLOY-servidor.md)."
+            )})
+            return True
+        return False
+
     def do_GET(self):
+        if self.path == "/sync/versao":
+            self._responder_json(200, {"protocolo": PROTOCOLO_VERSAO})
+            return
         if self.path != "/sync/full":
             self._responder_json(404, {"erro": "não encontrado"})
+            return
+        if self._recusar_se_preciso():
             return
         try:
             dados = storage.dados_para_sincronizacao()
@@ -78,6 +126,8 @@ class _SyncHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/sync/push":
             self._responder_json(404, {"erro": "não encontrado"})
+            return
+        if self._recusar_se_preciso():
             return
         tamanho = int(self.headers.get("Content-Length", 0) or 0)
         corpo = self.rfile.read(tamanho) if tamanho else b"{}"
@@ -177,21 +227,53 @@ def obter_ip_local():
 
 # --- Lado secundária: cliente --------------------------------------------
 
-def _requisicao_json(url, dados=None):
+def _requisicao_json(url, dados=None, chave=""):
     corpo = json.dumps(dados).encode("utf-8") if dados is not None else None
-    headers = {"Content-Type": "application/json; charset=utf-8"} if corpo is not None else {}
+    headers = {CABECALHO_PROTOCOLO: str(PROTOCOLO_VERSAO), CABECALHO_CHAVE: chave or ""}
+    if corpo is not None:
+        headers["Content-Type"] = "application/json; charset=utf-8"
     req = Request(url, data=corpo, method="POST" if corpo is not None else "GET", headers=headers)
     try:
         with urlopen(req, timeout=TIMEOUT_SEGUNDOS) as resp:
             return json.loads(resp.read().decode("utf-8"))
-    except (URLError, HTTPError, TimeoutError, ConnectionError, OSError) as exc:
+    except HTTPError as exc:
+        # A principal explica no corpo por que recusou (versão, chave, banco vazio).
+        try:
+            mensagem = json.loads(exc.read().decode("utf-8")).get("erro")
+        except (ValueError, UnicodeDecodeError, OSError, AttributeError):
+            mensagem = None
+        finally:
+            exc.close()
+        raise ErroSincronizacao(mensagem or f"A máquina principal recusou a sincronização ({exc}).") from exc
+    except (URLError, TimeoutError, ConnectionError, OSError) as exc:
         raise ErroSincronizacao(f"Não foi possível conectar à máquina principal ({exc}).") from exc
     except (ValueError, UnicodeDecodeError) as exc:
         raise ErroSincronizacao("Resposta inválida da máquina principal.") from exc
 
 
-def sincronizar(ip, porta):
+def _conferir_versao(base):
+    """Antes de enviar qualquer coisa: uma principal em outra versão aceitaria
+    o envio e descartaria o que não conhece, então nem chega a recebê-lo."""
+    try:
+        resposta = _requisicao_json(f"{base}/sync/versao")
+    except ErroSincronizacao as exc:
+        if isinstance(exc.__cause__, HTTPError) and exc.__cause__.code == 404:
+            raise ErroSincronizacao(
+                "A máquina principal está com uma versão antiga do programa. Atualize-a antes de sincronizar."
+            ) from exc
+        raise
+    if resposta.get("protocolo") != PROTOCOLO_VERSAO:
+        raise ErroSincronizacao(
+            "A máquina principal está numa versão do programa diferente desta. "
+            "Atualize o programa em todas as máquinas."
+        )
+
+
+def sincronizar(ip, porta, chave=None):
     """Envia as movimentações locais pendentes e busca os dados atualizados da máquina principal.
+
+    `chave` é a chave de acesso combinada com a principal (padrão: a da
+    configuração desta máquina).
 
     Levanta ErroSincronizacao se a principal estiver inacessível — nesse caso
     os dados locais não são alterados (o app continua funcionando offline com
@@ -200,11 +282,14 @@ def sincronizar(ip, porta):
     if not ip:
         raise ErroSincronizacao("Nenhum IP de máquina principal configurado.")
     base = f"http://{ip}:{porta}"
+    if chave is None:
+        chave = sync_config.carregar()["chave"]
+    _conferir_versao(base)
     with storage.lock_sincronizacao:
         pendentes = storage.movimentos_pendentes()
         pendentes["maquina"] = sync_config.nome_desta_maquina()
-        envio = _requisicao_json(f"{base}/sync/push", dados=pendentes)
-        dados_completos = _requisicao_json(f"{base}/sync/full")
+        envio = _requisicao_json(f"{base}/sync/push", dados=pendentes, chave=chave)
+        dados_completos = _requisicao_json(f"{base}/sync/full", chave=chave)
         storage.aplicar_dados_sincronizados(dados_completos)
     return {
         "entradas_enviadas": envio.get("entradas_recebidas", 0),

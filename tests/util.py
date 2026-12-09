@@ -6,6 +6,7 @@ subprocesso (`python -m servidor iniciar`) e a secundária no processo do teste.
 """
 
 import contextlib
+import json
 import os
 import shutil
 import socket
@@ -94,18 +95,22 @@ PRAGMA user_version = 6;
 """
 
 
+# Chave de acesso dos servidores de teste (gravada antes de subir cada um).
+CHAVE_TESTE = "test-chav-e123"
+
+
 def porta_livre():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
 
 
-def usar_pasta(pasta, papel=sync_config.PAPEL_ISOLADO, porta=8765, nome=""):
+def usar_pasta(pasta, papel=sync_config.PAPEL_ISOLADO, porta=8765, nome="", chave=CHAVE_TESTE):
     """Aponta o nucleo deste processo para `pasta`, com o papel informado."""
     db.definir_pasta_dados(pasta)
     sync_config.salvar({
         "papel": papel, "porta_servidor": porta, "principal_ip": "127.0.0.1",
-        "principal_porta": porta, "nome_maquina": nome or papel,
+        "principal_porta": porta, "nome_maquina": nome or papel, "chave": chave,
     })
 
 
@@ -152,10 +157,15 @@ def rodar_cli(*args, entrada=None):
 
 
 @contextlib.contextmanager
-def servidor_rodando(pasta, porta):
+def servidor_rodando(pasta, porta, *argumentos):
     """Sobe `python -m servidor --dados pasta iniciar --porta porta` e espera a porta abrir."""
+    os.makedirs(pasta, exist_ok=True)
+    caminho_config = os.path.join(pasta, "sync_config.json")
+    if not os.path.exists(caminho_config):
+        with open(caminho_config, "w", encoding="utf-8") as f:
+            json.dump({"papel": "principal", "porta_servidor": porta, "chave": CHAVE_TESTE}, f)
     processo = subprocess.Popen(
-        [sys.executable, "-m", "servidor", "--dados", pasta, "iniciar", "--porta", str(porta)],
+        [sys.executable, "-m", "servidor", "--dados", pasta, "iniciar", "--porta", str(porta), *argumentos],
         cwd=RAIZ, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
         env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"},
     )

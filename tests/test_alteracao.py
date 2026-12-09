@@ -69,7 +69,8 @@ class TesteAlteracao(util.TesteComPastas):
             antiga = dict(conn.execute("SELECT * FROM saidas WHERE uuid = 's1'").fetchone())
             antiga.update(quantidade=1, alterado_por="Velho", alterado_em="2000-01-01 00:00:00.000000")
             sync._requisicao_json(f"http://127.0.0.1:{self.porta}/sync/push",
-                                  dados={"saidas": [antiga], "entradas": [], "usuarios": [], "exclusoes": []})
+                                  dados={"saidas": [antiga], "entradas": [], "usuarios": [], "exclusoes": []},
+                                  chave=util.CHAVE_TESTE)
             r = conn.execute("SELECT quantidade, alterado_por FROM saidas WHERE uuid = 's1'").fetchone()
             self.assertEqual((r[0], r[1]), (10, "Maria"))
             conn.close()
