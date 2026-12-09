@@ -1,7 +1,7 @@
 # Gerando o executável (Windows)
 
 O aplicativo é escrito em Python (Tkinter), com poucas dependências
-externas (listadas em `requirements.txt`) para rodar. O único passo extra
+externas (listadas em `desktop/requirements.txt`) para rodar. O único passo extra
 é empacotá-lo em um `.exe` com o PyInstaller, o que precisa ser feito **em
 uma máquina Windows** (não é possível gerar um `.exe` funcional a partir
 do Linux).
@@ -14,9 +14,9 @@ do Linux).
 ## 2. Gerar o executável
 
 1. Copie a pasta inteira do projeto para a máquina Windows.
-2. Dê dois cliques em `build_windows.bat` (ou rode-o em um terminal).
+2. Dê dois cliques em `desktop\build_windows.bat` (ou rode-o em um terminal).
 3. Aguarde — ele instala o PyInstaller e gera o executável.
-4. O resultado fica em `dist\ControleEstoqueCafe.exe`.
+4. O resultado fica em `dist\ControleEstoqueCafe.exe`, na raiz do projeto.
 
 ## 3. Instalar na loja (ícone na área de trabalho)
 
@@ -89,11 +89,11 @@ raro em instalações padrão do python.org, mas se acontecer:
    instalação do Python.
 2. Rode o build manualmente adicionando-os:
    ```
-   python -m PyInstaller --onefile --windowed --name ControleEstoqueCafe ^
-     --icon icon.png --add-data "icon.png;." --hidden-import pystray._win32 ^
+   python -m PyInstaller --onefile --windowed --name ControleEstoqueCafe --paths . ^
+     --icon desktop\icon.png --add-data "desktop\icon.png;." --hidden-import pystray._win32 ^
      --add-binary "C:\Caminho\Para\Python\DLLs\tcl90.dll;." ^
      --add-binary "C:\Caminho\Para\Python\DLLs\tk90.dll;." ^
-     main.py
+     desktop\__main__.py
    ```
 
 **Antivírus da loja bloqueia ou apaga o `.exe`:** executáveis gerados
@@ -153,6 +153,6 @@ para se enxergarem. Isso não funciona pela internet.
 
 ## Testando no Linux (opcional, só para desenvolvimento)
 
-`build_linux.sh` gera um executável equivalente para Linux — útil para
+`desktop/build_linux.sh` gera um executável equivalente para Linux — útil para
 testar mudanças rapidamente sem precisar de uma máquina Windows. Ele não
 é o artefato final para a loja.

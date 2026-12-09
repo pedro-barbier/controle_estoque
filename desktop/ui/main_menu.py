@@ -1,8 +1,8 @@
 import tkinter as tk
 from tkinter import font as tkfont, messagebox
 
-from app import storage, sync, sync_config
-from app.ui.sync_config_dialog import SyncConfigDialog
+from nucleo import storage, sync, sync_config
+from desktop.ui.sync_config_dialog import SyncConfigDialog
 
 
 class MainMenu(tk.Frame):

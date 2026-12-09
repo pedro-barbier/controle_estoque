@@ -5,10 +5,10 @@ from tkinter import filedialog, messagebox, ttk
 
 from openpyxl import Workbook
 
-from app import storage
-from app.ui.alterar_movimento_dialog import COR_ALTERAR, COR_ALTERAR_ATIVO, AlterarMovimentoDialog
-from app.ui.confirmar_exclusao_dialog import ConfirmarExclusaoDialog
-from app.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra
+from nucleo import storage
+from desktop.ui.alterar_movimento_dialog import COR_ALTERAR, COR_ALTERAR_ATIVO, AlterarMovimentoDialog
+from desktop.ui.confirmar_exclusao_dialog import ConfirmarExclusaoDialog
+from desktop.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra
 
 COLUNAS_MOVIMENTOS = ("data_hora", "tipo", "origem", "codigo", "nome", "quantidade", "cliente", "data_entrega", "usuario")
 HEADERS_MOVIMENTOS = {

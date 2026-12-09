@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import messagebox
 
-from app import storage
+from nucleo import storage
 
 
 class RemoverProdutoFrame(tk.Frame):

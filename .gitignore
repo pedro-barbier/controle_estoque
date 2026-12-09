@@ -16,3 +16,6 @@ __pycache__/
 build/
 dist/
 *.spec
+
+# Trava local criada pelo bd (beads)
+.beads.gate.lock

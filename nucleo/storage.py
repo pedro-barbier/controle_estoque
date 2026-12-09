@@ -7,9 +7,9 @@ import threading
 import uuid as uuid_lib
 from datetime import datetime
 
-from app import db, sync_config
+from nucleo import db, sync_config
 
-# Numa secundária, a sincronização (app/sync.py) envia o que é local e depois
+# Numa secundária, a sincronização (nucleo/sync.py) envia o que é local e depois
 # substitui as tabelas inteiras pelo retorno da principal — algo gravado
 # localmente entre esses dois passos seria apagado. Como o sync automático
 # roda numa thread própria, o sync e as escritas que entram no push
@@ -575,7 +575,7 @@ def calcular_quantidades_reais():
     return resultado
 
 
-# --- Protocolo de sincronização entre máquinas (ver app/sync.py) ---------
+# --- Protocolo de sincronização entre máquinas (ver nucleo/sync.py) ---------
 
 def _produto_row_to_sync_dict(row):
     return {

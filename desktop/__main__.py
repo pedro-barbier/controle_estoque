@@ -5,16 +5,17 @@ from tkinter import messagebox
 
 from PIL import ImageTk
 
-from app import bandeja, instancia_unica, recursos, storage, sync, sync_config
-from app.ui.clientes import ClientesFrame
-from app.ui.entrada_estoque import EntradaEstoqueFrame
-from app.ui.login_dialog import LoginDialog
-from app.ui.main_menu import MainMenu
-from app.ui.remover_produto import RemoverProdutoFrame
-from app.ui.registrar_produto import RegistrarProdutoFrame
-from app.ui.saida_estoque import SaidaEstoqueFrame
-from app.ui.usuarios import UsuariosFrame
-from app.ui.visualizar_estoque import VisualizarEstoqueFrame
+from desktop import bandeja, instancia_unica, recursos
+from nucleo import storage, sync, sync_config
+from desktop.ui.clientes import ClientesFrame
+from desktop.ui.entrada_estoque import EntradaEstoqueFrame
+from desktop.ui.login_dialog import LoginDialog
+from desktop.ui.main_menu import MainMenu
+from desktop.ui.remover_produto import RemoverProdutoFrame
+from desktop.ui.registrar_produto import RegistrarProdutoFrame
+from desktop.ui.saida_estoque import SaidaEstoqueFrame
+from desktop.ui.usuarios import UsuariosFrame
+from desktop.ui.visualizar_estoque import VisualizarEstoqueFrame
 
 PROTECTED_FRAMES = {
     "RegistrarProdutoFrame",

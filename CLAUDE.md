@@ -53,17 +53,18 @@ bd close <id>         # Complete work
 
 ## Build & Test
 
-_Add your build and test commands here_
-
 ```bash
-# Example:
-# npm install
-# npm test
+python -m desktop                      # versão gráfica (pip install -r desktop/requirements.txt)
+python -m servidor                     # versão servidor (só biblioteca padrão)
+python -m unittest discover -s tests   # testes
+desktop\build_windows.bat             # gera dist\ControleEstoqueCafe.exe
 ```
 
 ## Architecture Overview
 
-_Add a brief overview of your project architecture_
+`nucleo/` (banco SQLite, regras e sincronização, sem interface) é compartilhado por
+`desktop/` (Tkinter, máquinas da loja) e `servidor/` (CLI, máquina principal no
+Proxmox). Ver README.md.
 
 ## Conventions & Patterns
 

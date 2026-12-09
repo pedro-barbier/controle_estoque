@@ -10,7 +10,7 @@ import json
 import os
 import socket
 
-from app import db
+from nucleo import db
 
 CONFIG_PATH = os.path.join(db.DATA_DIR, "sync_config.json")
 

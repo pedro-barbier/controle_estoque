@@ -1,7 +1,8 @@
 import tkinter as tk
 from tkinter import font as tkfont, messagebox
 
-from app import inicializacao, sync, sync_config
+from desktop import inicializacao
+from nucleo import sync, sync_config
 
 
 class SyncConfigDialog(tk.Toplevel):

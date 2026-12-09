@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import font as tkfont
 
-from app import storage
+from nucleo import storage
 
 
 class LoginDialog(tk.Toplevel):

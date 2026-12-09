@@ -1,8 +1,8 @@
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from app import storage
-from app.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra, manter_foco
+from nucleo import storage
+from desktop.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra, manter_foco
 
 
 class EntradaEstoqueFrame(tk.Frame):

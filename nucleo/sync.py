@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from app import storage, sync_config
+from nucleo import storage, sync_config
 
 TIMEOUT_SEGUNDOS = 5
 INTERVALO_SYNC_AUTOMATICO_SEGUNDOS = 5 * 60

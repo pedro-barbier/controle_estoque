@@ -1,12 +1,12 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from app import storage
+from nucleo import storage
 
 
 class UsuariosFrame(tk.Frame):
     """Tela de administração de usuários — só acessível a administradores
-    (ver PROTECTED_FRAMES/ADMIN_FRAMES em main.py)."""
+    (ver PROTECTED_FRAMES/ADMIN_FRAMES em desktop/__main__.py)."""
 
     def __init__(self, parent, controller):
         super().__init__(parent)

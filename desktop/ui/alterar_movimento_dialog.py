@@ -2,8 +2,8 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import font as tkfont, messagebox, ttk
 
-from app import storage
-from app.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra
+from nucleo import storage
+from desktop.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra
 
 COR_ALTERAR = "#f1c40f"
 COR_ALTERAR_ATIVO = "#d4ac0d"

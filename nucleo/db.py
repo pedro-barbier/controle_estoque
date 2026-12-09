@@ -1,7 +1,7 @@
 """Conexão SQLite e migração automática dos CSVs legados para o banco.
 
 Este módulo é o único responsável por "onde as coisas ficam no disco".
-`app/storage.py` importa `db` e nunca toca em arquivo diretamente.
+`nucleo/storage.py` importa `db` e nunca toca em arquivo diretamente.
 """
 
 import csv
@@ -464,7 +464,7 @@ def ensure_db():
 
 
 def get_connection():
-    """Conexão SQLite own-per-thread: o servidor de sincronização (app/sync.py)
+    """Conexão SQLite own-per-thread: o servidor de sincronização (nucleo/sync.py)
     atende cada requisição numa thread própria, e conexões sqlite3 só podem ser
     usadas na thread onde foram criadas."""
     conn = getattr(_local, "conn", None)

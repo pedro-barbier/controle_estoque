@@ -1,8 +1,8 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from app import storage
-from app.ui.ui_utils import habilitar_busca_por_letra
+from nucleo import storage
+from desktop.ui.ui_utils import habilitar_busca_por_letra
 
 
 ROTULOS_POR_UNIDADE = {

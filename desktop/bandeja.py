@@ -1,5 +1,5 @@
 """Ícone do programa na bandeja do sistema (perto do relógio), que mantém o
-app acessível depois que a janela é fechada (ver App.on_fechar_janela em main.py).
+app acessível depois que a janela é fechada (ver App.on_fechar_janela em desktop/__main__.py).
 
 Os callbacks do pystray rodam na thread do ícone, e Tkinter não é
 thread-safe — por isso o menu só coloca comandos ("abrir"/"sair") numa fila,
@@ -9,7 +9,7 @@ que a janela consome na thread principal (App._processar_fila).
 import sys
 import threading
 
-from app import recursos
+from desktop import recursos
 
 _icone = None
 

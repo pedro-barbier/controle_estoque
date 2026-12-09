@@ -11,7 +11,7 @@ if getattr(sys, "frozen", False):
     # db.BASE_DIR, que aponta para o lado do executável (onde fica a pasta data).
     _PASTA_RECURSOS = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
 else:
-    _PASTA_RECURSOS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _PASTA_RECURSOS = os.path.dirname(os.path.abspath(__file__))  # desktop/, onde fica icon.png
 
 ICONE = "icon.png"
 
