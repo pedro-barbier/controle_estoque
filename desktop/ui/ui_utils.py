@@ -177,3 +177,98 @@ def habilitar_busca_por_letra(combo, tempo_limite=TEMPO_LIMITE_BUSCA, relogio=ti
         pass
 
     return _processar
+
+
+def formatar_digitos_data(digitos):
+    """'1205' -> '12/05/', '12052026' -> '12/05/2026': as barras entram assim que
+    o dia (2 dígitos) e o mês (4 dígitos) ficam completos."""
+    digitos = digitos[:8]
+    texto = digitos[:2]
+    if len(digitos) >= 2:
+        texto += "/" + digitos[2:4]
+    if len(digitos) >= 4:
+        texto += "/" + digitos[4:8]
+    return texto
+
+
+def habilitar_mascara_data(entry):
+    """Campo de data DD/MM/AAAA em que o usuário só digita os números: as barras
+    aparecem sozinhas e barras (ou outros separadores) digitadas são ignoradas.
+    Backspace e Delete apagam números (passando por cima das barras), colar
+    aproveita só os números, e setas, Tab, Enter e atalhos com Ctrl seguem o
+    comportamento normal. Retorna a função que trata cada tecla (char, keysym);
+    a de colar fica no atributo `colar`."""
+
+    def _digitos(texto):
+        return "".join(c for c in texto if c.isdigit())
+
+    def _posicao_do_digito(texto, quantidade):
+        """Posição no texto logo depois do `quantidade`-ésimo número (pulando
+        uma barra logo em seguida, para continuar digitando depois dela)."""
+        vistos = 0
+        posicao = 0
+        while posicao < len(texto) and vistos < quantidade:
+            if texto[posicao].isdigit():
+                vistos += 1
+            posicao += 1
+        if quantidade and posicao < len(texto) and texto[posicao] == "/":
+            posicao += 1
+        return posicao
+
+    def _estado():
+        texto = entry.get()
+        cursor = entry.index("insert")
+        if entry.selection_present():
+            inicio, fim = entry.index("sel.first"), entry.index("sel.last")
+        else:
+            inicio = fim = cursor
+        return texto, _digitos(texto[:inicio]), _digitos(texto[inicio:fim]), _digitos(texto[fim:]), inicio != fim
+
+    def _aplicar(digitos, digitos_antes_do_cursor):
+        texto = formatar_digitos_data(digitos)
+        entry.delete(0, "end")
+        entry.insert(0, texto)
+        entry.icursor(_posicao_do_digito(texto, digitos_antes_do_cursor))
+        entry.selection_clear()
+
+    def _inserir(novos):
+        antes, _selecionados, depois, _ = _estado()[1:]
+        espaco = 8 - len(antes) - len(depois)
+        novos = novos[:max(espaco, 0)]
+        _aplicar(antes + novos + depois, len(antes) + len(novos))
+
+    def _processar(char, keysym=""):
+        # A decisão é pelo caractere produzido, não pelo Ctrl: atalhos (Ctrl+C,
+        # Ctrl+V...) produzem caracteres de controle e seguem normais, mas um
+        # "/" digitado com AltGr chega com Ctrl ligado e no Tk Ctrl+/ seleciona
+        # tudo — aí o próximo número apagaria a data inteira.
+        if str(entry.cget("state")) == "disabled":
+            return None
+        if keysym == "BackSpace" or keysym == "Delete":
+            _texto, antes, _selecionados, depois, selecao = _estado()
+            if selecao:
+                _aplicar(antes + depois, len(antes))
+            elif keysym == "BackSpace" and antes:
+                _aplicar(antes[:-1] + depois, len(antes) - 1)
+            elif keysym == "Delete" and depois:
+                _aplicar(antes + depois[1:], len(antes))
+            return "break"
+        if char and char.isdigit():
+            _inserir(char)
+            return "break"
+        if char and char.isprintable():
+            return "break"  # barra, traço, letras...: ignorados
+        return None  # setas, Home/End, Tab, Enter etc.
+
+    def _ao_colar(event=None):
+        try:
+            texto = entry.clipboard_get()
+        except tk.TclError:
+            return "break"
+        _inserir(_digitos(texto))
+        return "break"
+
+    entry.bind("<KeyPress>", lambda e: _processar(e.char, e.keysym))
+    entry.bind("<<Paste>>", _ao_colar)
+    _processar.colar = _ao_colar
+    return _processar

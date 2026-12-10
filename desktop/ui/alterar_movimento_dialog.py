@@ -3,7 +3,7 @@ from datetime import datetime
 from tkinter import font as tkfont, messagebox, ttk
 
 from nucleo import storage
-from desktop.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra
+from desktop.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra, habilitar_mascara_data
 
 COR_ALTERAR = "#f1c40f"
 COR_ALTERAR_ATIVO = "#d4ac0d"
@@ -79,9 +79,11 @@ class AlterarMovimentoDialog(tk.Toplevel):
 
         tk.Label(form, text="Data de entrega (DD/MM/AAAA):").grid(row=3, column=0, sticky="e", padx=5, pady=5)
         self.data_var = tk.StringVar(value=movimento["data_entrega"] if self.e_saida else "")
-        tk.Entry(
+        data_entry = tk.Entry(
             form, textvariable=self.data_var, width=12, state="normal" if self.e_saida else "disabled",
-        ).grid(row=3, column=1, sticky="w", padx=5, pady=5)
+        )
+        data_entry.grid(row=3, column=1, sticky="w", padx=5, pady=5)
+        habilitar_mascara_data(data_entry)
 
         avisos = []
         if not self.e_saida:

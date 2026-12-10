@@ -9,7 +9,7 @@ from openpyxl import Workbook
 from nucleo import storage, sync, sync_config
 from desktop.ui.alterar_movimento_dialog import COR_ALTERAR, COR_ALTERAR_ATIVO, AlterarMovimentoDialog
 from desktop.ui.confirmar_exclusao_dialog import ConfirmarExclusaoDialog
-from desktop.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra
+from desktop.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra, habilitar_mascara_data
 
 COLUNAS_MOVIMENTOS = ("data_hora", "tipo", "origem", "codigo", "nome", "quantidade", "cliente", "data_entrega", "usuario")
 HEADERS_MOVIMENTOS = {
@@ -36,6 +36,10 @@ HEADERS_REAIS = {
 }
 WIDTHS_REAIS = {"codigo": 150, "nome": 320, "quantidade": 180}
 
+# A que data o intervalo Data Inicial/Data Final se refere.
+DATA_REGISTRO = "Data de registro"
+DATA_ENTREGA = "Data de entrega"
+
 
 class VisualizarEstoqueFrame(tk.Frame):
     def __init__(self, parent, controller):
@@ -44,51 +48,69 @@ class VisualizarEstoqueFrame(tk.Frame):
 
         tk.Label(self, text="Visualizar Estoque", font=("TkDefaultFont", 16, "bold")).pack(pady=15)
 
+        # Duas linhas independentes (cada uma com seu próprio pack), para a
+        # largura de uma não abrir espaços na outra.
         filtro_frame = tk.Frame(self)
         filtro_frame.pack(pady=5)
+        linha1 = tk.Frame(filtro_frame)
+        linha1.pack(pady=3)
+        linha2 = tk.Frame(filtro_frame)
+        linha2.pack(pady=(8, 0))
 
-        tk.Label(filtro_frame, text="Tipo:").grid(row=0, column=0, sticky="e", padx=5, pady=3)
+        tk.Label(linha1, text="Tipo:").pack(side="left", padx=5)
         self.tipo_var = tk.StringVar(value="todos")
         self.tipo_combo = ttk.Combobox(
-            filtro_frame, textvariable=self.tipo_var, state="readonly", width=10,
+            linha1, textvariable=self.tipo_var, state="readonly", width=10,
             values=["todos", "entrada", "saida"],
         )
-        self.tipo_combo.grid(row=0, column=1, padx=5, pady=3)
+        self.tipo_combo.pack(side="left", padx=5)
 
-        tk.Label(filtro_frame, text="Cliente:").grid(row=0, column=2, sticky="e", padx=5, pady=3)
+        tk.Label(linha1, text="Cliente:").pack(side="left", padx=(15, 5))
         self.cliente_var = tk.StringVar(value="todos")
         self.cliente_combo = ttk.Combobox(
-            filtro_frame, textvariable=self.cliente_var, state="readonly", width=18, values=["todos"],
+            linha1, textvariable=self.cliente_var, state="readonly", width=18, values=["todos"],
         )
-        self.cliente_combo.grid(row=0, column=3, padx=5, pady=3)
+        self.cliente_combo.pack(side="left", padx=5)
         self.cliente_combo.bind("<<ComboboxSelected>>", lambda e: self.aplicar_filtros())
         habilitar_busca_por_letra(self.cliente_combo)
 
-        tk.Label(filtro_frame, text="Produto:").grid(row=0, column=6, sticky="e", padx=5, pady=3)
+        tk.Label(linha1, text="Produto:").pack(side="left", padx=(15, 5))
         self.produto_var = tk.StringVar(value="todos")
         self.produto_map = {}
         self.produto_combo = ttk.Combobox(
-            filtro_frame, textvariable=self.produto_var, state="readonly", width=25, values=["todos"],
+            linha1, textvariable=self.produto_var, state="readonly", width=25, values=["todos"],
         )
-        self.produto_combo.grid(row=0, column=7, padx=5, pady=3)
+        self.produto_combo.pack(side="left", padx=5)
         self.produto_combo.bind("<<ComboboxSelected>>", lambda e: self.aplicar_filtros())
         habilitar_busca_por_letra(self.produto_combo)
 
         self.quantidades_reais_var = tk.BooleanVar(value=False)
         tk.Checkbutton(
-            filtro_frame, text="Quantidades reais", variable=self.quantidades_reais_var,
+            linha2, text="Quantidades reais", variable=self.quantidades_reais_var,
             command=self.on_toggle_quantidades_reais,
-        ).grid(row=1, column=0, columnspan=3, sticky="w", padx=5, pady=(8, 0))
+        ).pack(side="left", padx=5)
 
-        tk.Label(filtro_frame, text="Data Inicial (DD/MM/AAAA):").grid(row=1, column=3, sticky="e", padx=5, pady=(8, 0))
+        tk.Label(linha2, text="Filtrar por:").pack(side="left", padx=(25, 5))
+        self.campo_data_var = tk.StringVar(value=DATA_REGISTRO)
+        self.campo_data_combo = ttk.Combobox(
+            linha2, textvariable=self.campo_data_var, state="readonly", width=16,
+            values=[DATA_REGISTRO, DATA_ENTREGA],
+        )
+        self.campo_data_combo.pack(side="left", padx=5)
+        self.campo_data_combo.bind("<<ComboboxSelected>>", lambda e: self._ao_trocar_campo_data())
+
+        # As barras de DD/MM/AAAA entram sozinhas (ver habilitar_mascara_data).
+        tk.Label(linha2, text="Data Inicial:").pack(side="left", padx=(15, 5))
         self.data_inicio_var = tk.StringVar()
-        self.data_inicio_entry = tk.Entry(filtro_frame, textvariable=self.data_inicio_var, width=12)
-        self.data_inicio_entry.grid(row=1, column=4, padx=5, pady=(8, 0))
+        self.data_inicio_entry = tk.Entry(linha2, textvariable=self.data_inicio_var, width=12)
+        self.data_inicio_entry.pack(side="left", padx=5)
+        habilitar_mascara_data(self.data_inicio_entry)
 
-        tk.Label(filtro_frame, text="Data Final (DD/MM/AAAA):").grid(row=1, column=5, sticky="e", padx=5, pady=(8, 0))
+        tk.Label(linha2, text="Data Final:").pack(side="left", padx=(15, 5))
         self.data_fim_var = tk.StringVar()
-        self.data_fim_entry = tk.Entry(filtro_frame, textvariable=self.data_fim_var, width=12)
-        self.data_fim_entry.grid(row=1, column=6, padx=5, pady=(8, 0))
+        self.data_fim_entry = tk.Entry(linha2, textvariable=self.data_fim_var, width=12)
+        self.data_fim_entry.pack(side="left", padx=5)
+        habilitar_mascara_data(self.data_fim_entry)
 
         btn_filtro_frame = tk.Frame(self)
         btn_filtro_frame.pack(pady=5)
@@ -170,6 +192,7 @@ class VisualizarEstoqueFrame(tk.Frame):
         self._popular_clientes()
         self.tipo_var.set("todos")
         self.cliente_var.set("todos")
+        self.campo_data_var.set(DATA_REGISTRO)
         self.data_inicio_var.set("")
         self.data_fim_var.set("")
         self.produto_var.set("todos")
@@ -203,6 +226,7 @@ class VisualizarEstoqueFrame(tk.Frame):
         desabilitar = self.quantidades_reais_var.get()
         self.tipo_combo.config(state="disabled" if desabilitar else "readonly")
         self.cliente_combo.config(state="disabled" if desabilitar else "readonly")
+        self.campo_data_combo.config(state="disabled" if desabilitar else "readonly")
         self.data_inicio_entry.config(state="disabled" if desabilitar else "normal")
         self.data_fim_entry.config(state="disabled" if desabilitar else "normal")
 
@@ -212,6 +236,11 @@ class VisualizarEstoqueFrame(tk.Frame):
             self.tree.heading(col, text=headers[col])
             anchor = "center" if col in ("tipo", "quantidade") else "w"
             self.tree.column(col, width=widths[col], anchor=anchor)
+
+    def _ao_trocar_campo_data(self):
+        # Sem datas preenchidas a troca não muda o resultado: não refaz o filtro à toa.
+        if self.data_inicio_var.get().strip() or self.data_fim_var.get().strip():
+            self.aplicar_filtros()
 
     def aplicar_filtros(self):
         if self.quantidades_reais_var.get():
@@ -234,10 +263,27 @@ class VisualizarEstoqueFrame(tk.Frame):
         data_inicio_iso, data_fim_iso, ok = self._obter_intervalo_datas()
         if not ok:
             return
-        if data_inicio_iso:
-            movimentos = [m for m in movimentos if m["data_hora"][:10] >= data_inicio_iso]
-        if data_fim_iso:
-            movimentos = [m for m in movimentos if m["data_hora"][:10] <= data_fim_iso]
+        if data_inicio_iso or data_fim_iso:
+            if self.campo_data_var.get() == DATA_ENTREGA:
+                # Só saídas têm data de entrega: entradas (e saídas sem data)
+                # ficam de fora quando o intervalo é pela entrega.
+                cache = {}
+
+                def data_do_movimento(m):
+                    texto = m["data_entrega"]
+                    if texto not in cache:
+                        cache[texto] = self._data_para_iso(texto.strip()) if texto else None
+                    return cache[texto]
+            else:
+                def data_do_movimento(m):
+                    return m["data_hora"][:10]
+
+            def dentro_do_intervalo(m):
+                data = data_do_movimento(m)
+                return bool(data) and (not data_inicio_iso or data >= data_inicio_iso) and (
+                    not data_fim_iso or data <= data_fim_iso)
+
+            movimentos = [m for m in movimentos if dentro_do_intervalo(m)]
 
         codigo_produto = self.produto_map.get(self.produto_var.get())
         if codigo_produto:

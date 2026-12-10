@@ -4,7 +4,9 @@ import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
 from nucleo import storage, sync
-from desktop.ui.ui_utils import ajustar_largura_pelo_conteudo, habilitar_busca_por_letra, manter_foco
+from desktop.ui.ui_utils import (
+    ajustar_largura_pelo_conteudo, habilitar_busca_por_letra, habilitar_mascara_data, manter_foco,
+)
 
 
 class SaidaEstoqueFrame(tk.Frame):
@@ -75,7 +77,9 @@ class SaidaEstoqueFrame(tk.Frame):
 
         tk.Label(form, text="Data de entrega (DD/MM/AAAA):").grid(row=1, column=0, sticky="e", pady=5)
         self.data_var = tk.StringVar()
-        tk.Entry(form, textvariable=self.data_var, width=35).grid(row=1, column=1, pady=5)
+        data_entry = tk.Entry(form, textvariable=self.data_var, width=35)
+        data_entry.grid(row=1, column=1, pady=5)
+        habilitar_mascara_data(data_entry)
 
         btn_frame2 = tk.Frame(self.details_step)
         btn_frame2.pack(pady=15)
