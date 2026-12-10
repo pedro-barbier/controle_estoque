@@ -291,6 +291,59 @@ def _valores_produto(nome, valor, unidade_medida, e_caixa, quantidade_pacotes, p
     )
 
 
+# Renomear um cliente ou produto renomeia também os registros de entrada/saída
+# já lançados com ele (que guardam o nome como texto). Os registros não são
+# marcados como alterados por um administrador (alterado_por/alterado_em ficam
+# como estão): na máquina que renomeia, os ainda não enviados seguem com o nome
+# novo; na principal, `mesclar_clientes`/`mesclar_produtos` repetem a
+# renomeação ao receber o cadastro novo, e as demais máquinas recebem os
+# registros já renomeados na cópia completa.
+
+def _renomear_cliente_nos_registros(conn, nome_antigo, nome_novo):
+    if not nome_antigo or nome_antigo == nome_novo:
+        return 0
+    return sum(
+        conn.execute(f"UPDATE {tabela} SET cliente = ? WHERE cliente = ?", (nome_novo, nome_antigo)).rowcount
+        for tabela in ("entradas", "saidas")
+    )
+
+
+def _renomear_produto_nos_registros(conn, codigo_barras, nome_antigo, nome_novo):
+    # Só os registros com o nome antigo: um código reaproveitado pode ter
+    # registros de outro produto, já removido (ex.: "TESTE" no código C5).
+    if not nome_antigo or nome_antigo == nome_novo:
+        return 0
+    return sum(
+        conn.execute(
+            f"UPDATE {tabela} SET nome = ? WHERE codigo_barras = ? AND nome = ?",
+            (nome_novo, codigo_barras, nome_antigo),
+        ).rowcount
+        for tabela in ("entradas", "saidas")
+    )
+
+
+def contar_registros_do_cliente(nome_completo):
+    """Quantas entradas/saídas foram lançadas com esse cliente (nome completo)."""
+    ensure_files()
+    conn = db.get_connection()
+    return sum(
+        conn.execute(f"SELECT COUNT(*) FROM {tabela} WHERE cliente = ?", (nome_completo,)).fetchone()[0]
+        for tabela in ("entradas", "saidas")
+    )
+
+
+def contar_registros_do_produto(codigo_barras, nome):
+    """Quantas entradas/saídas foram lançadas com esse código e esse nome."""
+    ensure_files()
+    conn = db.get_connection()
+    return sum(
+        conn.execute(
+            f"SELECT COUNT(*) FROM {tabela} WHERE codigo_barras = ? AND nome = ?", (codigo_barras, nome),
+        ).fetchone()[0]
+        for tabela in ("entradas", "saidas")
+    )
+
+
 def caixas_do_produto(codigo_barras):
     """Caixas ativas cujo produto relacionado é esse código (nome e código de cada uma)."""
     ensure_files()
@@ -311,6 +364,8 @@ def _descrever_caixas(caixas):
 @_com_lock_sincronizacao
 def alterar_produto(codigo_barras, nome, valor, unidade_medida, e_caixa, quantidade_pacotes, produto_relacionado=""):
     """Altera os dados de um produto cadastrado (o código de barras não muda).
+    Se o nome mudar, os registros de entrada/saída já lançados com ele passam
+    a ter o nome novo.
 
     Retorna False se o produto não existe mais (ex.: removido em outra máquina
     e já sincronizado). Levanta ValueError se a alteração deixaria uma caixa
@@ -328,14 +383,20 @@ def alterar_produto(codigo_barras, nome, valor, unidade_medida, e_caixa, quantid
                 + ". Ele não pode virar caixa enquanto elas apontarem para ele."
             )
     conn = db.get_connection()
-    cursor = conn.execute(
+    atual = conn.execute(
+        "SELECT nome FROM produtos WHERE codigo_barras = ? AND deletado = 0", (codigo_barras,)
+    ).fetchone()
+    if not atual:
+        return False
+    conn.execute(
         "UPDATE produtos SET nome = ?, valor = ?, unidade_medida = ?, e_caixa = ?, quantidade_pacotes = ?, "
         "produto_relacionado = ?, atualizado_em = ? WHERE codigo_barras = ? AND deletado = 0",
         (*_valores_produto(nome, valor, unidade_medida, e_caixa, quantidade_pacotes, produto_relacionado),
          codigo_barras),
     )
+    _renomear_produto_nos_registros(conn, codigo_barras, atual["nome"], nome)
     conn.commit()
-    return cursor.rowcount > 0
+    return True
 
 
 @_com_lock_sincronizacao
@@ -401,8 +462,8 @@ def alterar_cliente(cliente_id, nome, unidade=""):
     existe mais (ex.: removido em outra máquina). Levanta ValueError se o nome
     ficar vazio ou igual ao de outro cliente ativo (com a mesma unidade).
 
-    Os registros de entrada/saída já feitos continuam com o nome antigo: eles
-    guardam o texto do cliente como estava no momento do lançamento."""
+    Os registros de entrada/saída já lançados com o cliente passam a ter o
+    nome novo (ver `_renomear_cliente_nos_registros`)."""
     ensure_files()
     nome = (nome or "").strip()
     unidade = (unidade or "").strip()
@@ -416,12 +477,20 @@ def alterar_cliente(cliente_id, nome, unidade=""):
     )
     if duplicado:
         raise ValueError("Já existe outro cliente com esse nome e essa unidade.")
-    cursor = conn.execute(
+    atual = conn.execute(
+        "SELECT nome, unidade FROM clientes WHERE uuid = ? AND deletado = 0", (cliente_id,)
+    ).fetchone()
+    if not atual:
+        return False
+    conn.execute(
         "UPDATE clientes SET nome = ?, unidade = ?, atualizado_em = ? WHERE uuid = ? AND deletado = 0",
         (nome, unidade, _timestamp_atual(), cliente_id),
     )
+    _renomear_cliente_nos_registros(
+        conn, nome_completo_cliente(dict(atual)), nome_completo_cliente({"nome": nome, "unidade": unidade}),
+    )
     conn.commit()
-    return cursor.rowcount > 0
+    return True
 
 
 @_com_lock_sincronizacao
@@ -957,9 +1026,14 @@ def mesclar_produtos(produtos_recebidos):
             codigo = item.get("codigo_barras")
             if not codigo:
                 continue
-            atual = conn.execute("SELECT atualizado_em FROM produtos WHERE codigo_barras = ?", (codigo,)).fetchone()
+            atual = conn.execute(
+                "SELECT nome, atualizado_em, deletado FROM produtos WHERE codigo_barras = ?", (codigo,)
+            ).fetchone()
             if atual and not _mais_recente(item, atual):
                 continue
+            if atual and not atual["deletado"] and not item.get("deletado"):
+                # Renomeado em outra máquina (não um código reaproveitado depois de removido).
+                _renomear_produto_nos_registros(conn, codigo, atual["nome"], item["nome"])
             conn.execute(
                 "INSERT OR REPLACE INTO produtos (codigo_barras, nome, valor, unidade_medida, e_caixa, "
                 "quantidade_pacotes, produto_relacionado, atualizado_em, deletado) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -986,9 +1060,16 @@ def mesclar_clientes(clientes_recebidos):
         uuid = item.get("uuid")
         if not uuid or not (item.get("nome") or "").strip():
             continue
-        atual = conn.execute("SELECT atualizado_em FROM clientes WHERE uuid = ?", (uuid,)).fetchone()
+        atual = conn.execute(
+            "SELECT nome, unidade, atualizado_em, deletado FROM clientes WHERE uuid = ?", (uuid,)
+        ).fetchone()
         if atual:
             if _mais_recente(item, atual):
+                if not atual["deletado"] and not item.get("deletado"):
+                    _renomear_cliente_nos_registros(
+                        conn, nome_completo_cliente(dict(atual)),
+                        nome_completo_cliente({"nome": item["nome"], "unidade": item.get("unidade") or ""}),
+                    )
                 conn.execute(
                     "UPDATE clientes SET nome = ?, unidade = ?, atualizado_em = ?, deletado = ? WHERE uuid = ?",
                     (item["nome"], item.get("unidade") or "", item.get("atualizado_em") or "",

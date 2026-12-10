@@ -244,3 +244,105 @@ class TesteTelaProdutos(_TesteComApp):
         self.assertIsNone(self.tela.modo)
         self.assertEqual(self.tela.barcode_var.get(), "")
         self.assertEqual(str(self.tela.barcode_entry.cget("state")), "normal")
+
+
+def _registros(pasta, sql, parametros=()):
+    conn = sqlite3.connect(os.path.join(pasta, "estoque.db"))
+    try:
+        return conn.execute(sql, parametros).fetchall()
+    finally:
+        conn.close()
+
+
+class TesteRenomearAtualizaRegistros(util.TesteComPastas):
+    """Renomear cliente/produto renomeia os registros já lançados com ele."""
+
+    def setUp(self):
+        super().setUp()
+        util.criar_banco_v6(self.pasta("loja"))
+        util.usar_pasta(self.pasta("loja"))
+
+    def clientes_dos_registros(self):
+        return sorted(m["cliente"] for m in storage.listar_movimentos() if m["cliente"])
+
+    def test_renomear_cliente(self):
+        loja_x = next(c for c in storage.listar_clientes() if c["nome"] == "Loja X")
+        self.assertEqual(storage.contar_registros_do_cliente("Loja X - Centro"), 3)
+        storage.alterar_cliente(loja_x["id"], "Loja X Matriz", "Centro")
+        self.assertEqual(self.clientes_dos_registros(), ["Loja X Matriz - Centro"] * 3 + ["Loja Y"])
+        alterados = _registros(self.pasta("loja"), "SELECT alterado_por FROM saidas WHERE alterado_por != ''")
+        self.assertEqual(alterados, [], "não aparece como alteração de administrador")
+
+    def test_mudar_so_a_unidade_tambem_renomeia(self):
+        loja_y = next(c for c in storage.listar_clientes() if c["nome"] == "Loja Y")
+        storage.alterar_cliente(loja_y["id"], "Loja Y", "Sul")
+        self.assertIn("Loja Y - Sul", self.clientes_dos_registros())
+        self.assertNotIn("Loja Y", self.clientes_dos_registros())
+
+    def test_renomear_produto_so_mexe_nos_registros_com_o_nome_antigo(self):
+        # Um registro antigo de outro produto com o mesmo código (código reaproveitado).
+        storage.registrar_entrada([{"codigo_barras": "111", "nome": "TESTE", "quantidade": 1}],
+                                  "Reabastecimento", "", "Pedro")
+        nome_antigo = storage.buscar_produto("111")["nome"]
+        antes = storage.contar_registros_do_produto("111", nome_antigo)
+        self.assertGreater(antes, 0)
+        storage.alterar_produto("111", "Café A Premium", "250", "g", False, None)
+        nomes = [m["nome"] for m in storage.listar_movimentos() if m["codigo_barras"] == "111"]
+        self.assertEqual(nomes.count("Café A Premium"), antes)
+        self.assertEqual(nomes.count("TESTE"), 1)
+        self.assertNotIn(nome_antigo, nomes)
+
+    def test_codigo_reaproveitado_depois_de_removido_nao_renomeia(self):
+        nome_antigo = storage.buscar_produto("222")["nome"]
+        storage.remover_produto("222")
+        storage.adicionar_produto("222", "Outro Produto", "1", "kg", False, None)
+        nomes = {m["nome"] for m in storage.listar_movimentos() if m["codigo_barras"] == "222"}
+        self.assertEqual(nomes, {nome_antigo})
+
+
+class TesteRenomearEntreMaquinas(util.TesteComPastas):
+    def test_registros_de_todas_as_maquinas_sao_renomeados(self):
+        dados_servidor = self.pasta("servidor")
+        util.criar_banco_v6(dados_servidor)
+        porta = util.porta_livre()
+
+        def entrar(nome):
+            util.usar_pasta(self.pasta(nome), sync_config.PAPEL_SECUNDARIA, porta, nome=nome)
+
+        def sincronizar():
+            sync.sincronizar("127.0.0.1", porta)
+
+        with util.servidor_rodando(dados_servidor, porta):
+            entrar("caixa1")
+            sincronizar()
+            # A caixa2 lança uma saída que a caixa1 ainda não conhece...
+            entrar("caixa2")
+            sincronizar()
+            storage.registrar_saida([{"codigo_barras": "111", "nome": "Café A", "quantidade": 2}],
+                                    "Loja X - Centro", "10/12/2026", "Ana")
+            sincronizar()
+            # ...e a caixa1 renomeia o cliente e o produto sem ter sincronizado de novo.
+            entrar("caixa1")
+            loja_x = next(c for c in storage.listar_clientes() if c["nome"] == "Loja X")
+            storage.alterar_cliente(loja_x["id"], "Loja X Matriz", "Centro")
+            storage.alterar_produto("111", "Café A Premium", "250", "g", False, None)
+            sincronizar()
+
+            self.assertEqual(
+                _registros(dados_servidor, "SELECT COUNT(*) FROM saidas WHERE cliente = 'Loja X - Centro'")[0][0], 0)
+            self.assertEqual(
+                _registros(dados_servidor, "SELECT COUNT(*) FROM saidas WHERE cliente = 'Loja X Matriz - Centro'")[0][0],
+                4, "inclusive a saída que só a principal tinha")
+            self.assertEqual(
+                _registros(dados_servidor, "SELECT COUNT(*) FROM saidas WHERE codigo_barras = '111' AND nome = 'Café A'")
+                [0][0], 0)
+
+            for maquina in ("caixa1", "caixa2"):
+                entrar(maquina)
+                sincronizar()
+                clientes = {m["cliente"] for m in storage.listar_movimentos() if m["tipo"] == "saida"}
+                self.assertEqual(clientes, {"Loja X Matriz - Centro"}, maquina)
+                nomes = {m["nome"] for m in storage.listar_movimentos() if m["codigo_barras"] == "111"}
+                self.assertEqual(nomes, {"Café A Premium"}, maquina)
+            self.assertEqual(
+                _registros(dados_servidor, "SELECT COUNT(*) FROM saidas WHERE alterado_por != ''")[0][0], 0)

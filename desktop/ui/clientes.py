@@ -123,10 +123,14 @@ class ClientesFrame(tk.Frame):
         if (nome, unidade) == (cliente["nome"], cliente["unidade"]):
             self.status_label.config(text="Nenhuma alteração feita nos dados do cliente.", fg="red")
             return
+        registros = storage.contar_registros_do_cliente(antes)
+        aviso_registros = (
+            f"\n\n{registros} registro(s) de estoque lançados com esse cliente também "
+            "passarão a ter o nome novo, em todas as máquinas."
+            if registros and antes != depois else ""
+        )
         if not messagebox.askyesno(
-            "Confirmar alteração",
-            f"Alterar o cliente '{antes}' para '{depois}'?\n\n"
-            "Os registros de estoque já lançados continuam com o nome antigo.",
+            "Confirmar alteração", f"Alterar o cliente '{antes}' para '{depois}'?{aviso_registros}",
         ):
             return
         try:

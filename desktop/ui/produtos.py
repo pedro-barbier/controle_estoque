@@ -320,6 +320,16 @@ class ProdutosFrame(tk.Frame):
             storage.adicionar_produto(*argumentos)
             mensagem = f"Produto '{dados['nome']}' cadastrado com sucesso."
         else:
+            atual = storage.buscar_produto(self.codigo_atual)
+            if atual and atual["nome"] != dados["nome"]:
+                registros = storage.contar_registros_do_produto(self.codigo_atual, atual["nome"])
+                if registros and not messagebox.askyesno(
+                    "Confirmar alteração",
+                    f"Renomear o produto '{atual['nome']}' para '{dados['nome']}'?\n\n"
+                    f"{registros} registro(s) de estoque lançados com ele também passarão a ter o "
+                    "nome novo, em todas as máquinas.",
+                ):
+                    return
             try:
                 alterado = storage.alterar_produto(*argumentos)
             except ValueError as exc:

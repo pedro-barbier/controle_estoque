@@ -31,10 +31,12 @@ from nucleo import db, storage, sync_config
 TIMEOUT_SEGUNDOS = 5
 
 # Versão do protocolo de sincronização. Muda quando o que trafega muda de
-# formato (ex.: v2 trouxe cargos, produtos/clientes nos dois sentidos e
-# alterações de registro): máquinas em versões diferentes se recusam a
-# sincronizar, em vez de uma descartar em silêncio o que não entende.
-PROTOCOLO_VERSAO = 2
+# formato ou de significado (v2 trouxe cargos, produtos/clientes nos dois
+# sentidos e alterações de registro; v3, a principal renomear os registros
+# quando um cliente ou produto é renomeado): máquinas em versões diferentes se
+# recusam a sincronizar, em vez de uma descartar ou desfazer em silêncio o que
+# não entende.
+PROTOCOLO_VERSAO = 3
 CABECALHO_PROTOCOLO = "X-Controle-Estoque-Protocolo"
 CABECALHO_CHAVE = "X-Controle-Estoque-Chave"
 
