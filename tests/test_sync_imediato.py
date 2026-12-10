@@ -5,6 +5,7 @@ import os
 import queue
 import runpy
 import sqlite3
+import threading
 import time
 from unittest import mock
 
@@ -43,19 +44,31 @@ class TesteEnvioImediato(util.TesteComPastas):
             sync.sincronizar("127.0.0.1", self.porta)
             original = sync.sincronizar_conforme_config
             rodadas = []
+            primeira_comecou, liberar_primeira = threading.Event(), threading.Event()
 
             def contar():
                 rodadas.append(1)
+                if len(rodadas) == 1:
+                    # Segura a primeira rodada para as gravações seguintes
+                    # acontecerem com uma sincronização em andamento.
+                    primeira_comecou.set()
+                    liberar_primeira.wait(10)
                 original()
 
+            def gravar():
+                storage.registrar_saida([{"codigo_barras": "111", "nome": "Café A", "quantidade": 1}],
+                                        "Loja Y", "05/12/2026", "Ana")
+                sync.sincronizar_em_segundo_plano()
+
             with mock.patch.object(sync, "sincronizar_conforme_config", contar):
-                for _ in range(5):
-                    storage.registrar_saida([{"codigo_barras": "111", "nome": "Café A", "quantidade": 1}],
-                                            "Loja Y", "05/12/2026", "Ana")
-                    sync.sincronizar_em_segundo_plano()
+                gravar()
+                self.assertTrue(primeira_comecou.wait(10))
+                for _ in range(4):
+                    gravar()
+                liberar_primeira.set()
                 self.assertTrue(esperar(lambda: self.saidas_no_servidor() == 8), "as 5 saídas chegam ao servidor")
                 self.assertTrue(esperar(lambda: not sync._sync_em_andamento.locked()))
-            self.assertLess(len(rodadas), 5, "pedidos durante uma sincronização viram uma rodada só")
+            self.assertEqual(len(rodadas), 2, "os 4 pedidos feitos durante a 1ª rodada viram uma rodada só")
             self.assertEqual(storage.movimentos_pendentes()["saidas"], [])
 
 
