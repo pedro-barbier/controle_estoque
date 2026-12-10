@@ -179,7 +179,7 @@ class TesteMenuPorCargo(util.TesteComPastas):
         return visiveis
 
     def test_botoes_de_cadastro_so_para_gerenciador_e_administrador(self):
-        cadastro = {"Registrar Produto", "Remover Produto", "Gerenciar Clientes"}
+        cadastro = {"Gerenciar Produtos", "Gerenciar Clientes"}
         self.app.usuario_logado = None
         self.assertFalse(cadastro & set(self.botoes_visiveis()))
         self.app.usuario_logado = "Ana"

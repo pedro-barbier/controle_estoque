@@ -6,7 +6,7 @@ from desktop.ui.sync_config_dialog import SyncConfigDialog
 
 
 class MainMenu(tk.Frame):
-    FRAMES_GERENCIADOR = {"RegistrarProdutoFrame", "RemoverProdutoFrame", "ClientesFrame"}
+    FRAMES_GERENCIADOR = {"ProdutosFrame", "ClientesFrame"}
 
     def __init__(self, parent, controller):
         super().__init__(parent)
@@ -39,8 +39,7 @@ class MainMenu(tk.Frame):
         self.botoes_menu_frame.pack()
         self.botoes_menu = []
         for texto, frame_name in [
-            ("Registrar Produto", "RegistrarProdutoFrame"),
-            ("Remover Produto", "RemoverProdutoFrame"),
+            ("Gerenciar Produtos", "ProdutosFrame"),
             ("Gerenciar Clientes", "ClientesFrame"),
             ("Registrar para Estoque", "EntradaEstoqueFrame"),
             ("Remover do Estoque", "SaidaEstoqueFrame"),

@@ -11,15 +11,13 @@ from desktop.ui.clientes import ClientesFrame
 from desktop.ui.entrada_estoque import EntradaEstoqueFrame
 from desktop.ui.login_dialog import LoginDialog
 from desktop.ui.main_menu import MainMenu
-from desktop.ui.remover_produto import RemoverProdutoFrame
-from desktop.ui.registrar_produto import RegistrarProdutoFrame
+from desktop.ui.produtos import ProdutosFrame
 from desktop.ui.saida_estoque import SaidaEstoqueFrame
 from desktop.ui.usuarios import UsuariosFrame
 from desktop.ui.visualizar_estoque import VisualizarEstoqueFrame
 
 PROTECTED_FRAMES = {
-    "RegistrarProdutoFrame",
-    "RemoverProdutoFrame",
+    "ProdutosFrame",
     "ClientesFrame",
     "EntradaEstoqueFrame",
     "SaidaEstoqueFrame",
@@ -27,7 +25,7 @@ PROTECTED_FRAMES = {
 }
 
 # Exigem, além de login, que o usuário logado seja gerenciador(a) ou administrador(a).
-GERENCIADOR_FRAMES = {"RegistrarProdutoFrame", "RemoverProdutoFrame", "ClientesFrame"}
+GERENCIADOR_FRAMES = {"ProdutosFrame", "ClientesFrame"}
 
 # Exigem, além de login, que o usuário logado seja administrador.
 ADMIN_FRAMES = {"UsuariosFrame"}
@@ -58,8 +56,7 @@ class App(tk.Tk):
         self.frames = {}
         for F in (
             MainMenu,
-            RegistrarProdutoFrame,
-            RemoverProdutoFrame,
+            ProdutosFrame,
             ClientesFrame,
             EntradaEstoqueFrame,
             SaidaEstoqueFrame,

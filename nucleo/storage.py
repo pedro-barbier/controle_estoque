@@ -260,15 +260,7 @@ def adicionar_produto(codigo_barras, nome, valor, unidade_medida, e_caixa, quant
     """Cadastra um produto. Um código removido antes volta a valer com os dados novos."""
     ensure_files()
     conn = db.get_connection()
-    valores = (
-        nome,
-        float(valor),
-        unidade_medida,
-        1 if e_caixa else 0,
-        int(quantidade_pacotes) if e_caixa and quantidade_pacotes not in (None, "") else None,
-        produto_relacionado if e_caixa and produto_relacionado else None,
-        _timestamp_atual(),
-    )
+    valores = _valores_produto(nome, valor, unidade_medida, e_caixa, quantidade_pacotes, produto_relacionado)
     removido = conn.execute(
         "SELECT 1 FROM produtos WHERE codigo_barras = ? AND deletado = 1", (codigo_barras,)
     ).fetchone()
@@ -287,9 +279,76 @@ def adicionar_produto(codigo_barras, nome, valor, unidade_medida, e_caixa, quant
     conn.commit()
 
 
+def _valores_produto(nome, valor, unidade_medida, e_caixa, quantidade_pacotes, produto_relacionado):
+    return (
+        nome,
+        float(valor),
+        unidade_medida,
+        1 if e_caixa else 0,
+        int(quantidade_pacotes) if e_caixa and quantidade_pacotes not in (None, "") else None,
+        produto_relacionado if e_caixa and produto_relacionado else None,
+        _timestamp_atual(),
+    )
+
+
+def caixas_do_produto(codigo_barras):
+    """Caixas ativas cujo produto relacionado é esse código (nome e código de cada uma)."""
+    ensure_files()
+    conn = db.get_connection()
+    return [
+        {"codigo_barras": r["codigo_barras"], "nome": r["nome"]}
+        for r in conn.execute(
+            "SELECT codigo_barras, nome FROM produtos WHERE deletado = 0 AND e_caixa = 1 "
+            "AND produto_relacionado = ? ORDER BY nome", (codigo_barras,),
+        )
+    ]
+
+
+def _descrever_caixas(caixas):
+    return ", ".join(f"{c['nome']} ({c['codigo_barras']})" for c in caixas)
+
+
+@_com_lock_sincronizacao
+def alterar_produto(codigo_barras, nome, valor, unidade_medida, e_caixa, quantidade_pacotes, produto_relacionado=""):
+    """Altera os dados de um produto cadastrado (o código de barras não muda).
+
+    Retorna False se o produto não existe mais (ex.: removido em outra máquina
+    e já sincronizado). Levanta ValueError se a alteração deixaria uma caixa
+    inválida: um produto que é o relacionado de caixas não pode virar caixa, e
+    uma caixa não pode ter a si mesma como produto relacionado.
+    """
+    ensure_files()
+    if e_caixa:
+        if produto_relacionado == codigo_barras:
+            raise ValueError("Uma caixa não pode ter a si mesma como produto relacionado.")
+        caixas = caixas_do_produto(codigo_barras)
+        if caixas:
+            raise ValueError(
+                "Este produto é o produto relacionado das caixas: " + _descrever_caixas(caixas)
+                + ". Ele não pode virar caixa enquanto elas apontarem para ele."
+            )
+    conn = db.get_connection()
+    cursor = conn.execute(
+        "UPDATE produtos SET nome = ?, valor = ?, unidade_medida = ?, e_caixa = ?, quantidade_pacotes = ?, "
+        "produto_relacionado = ?, atualizado_em = ? WHERE codigo_barras = ? AND deletado = 0",
+        (*_valores_produto(nome, valor, unidade_medida, e_caixa, quantidade_pacotes, produto_relacionado),
+         codigo_barras),
+    )
+    conn.commit()
+    return cursor.rowcount > 0
+
+
 @_com_lock_sincronizacao
 def remover_produto(codigo_barras):
+    """Remove o produto (soft-delete). Levanta ValueError se ele for o produto
+    relacionado de alguma caixa ativa: a caixa ficaria sem produto para lançar."""
     ensure_files()
+    caixas = caixas_do_produto(codigo_barras)
+    if caixas:
+        raise ValueError(
+            "Este produto é o produto relacionado das caixas: " + _descrever_caixas(caixas)
+            + ". Remova essas caixas ou troque o produto relacionado delas antes."
+        )
     conn = db.get_connection()
     cursor = conn.execute(
         "UPDATE produtos SET deletado = 1, atualizado_em = ? WHERE codigo_barras = ? AND deletado = 0",
@@ -334,6 +393,35 @@ def adicionar_cliente(nome, unidade=""):
     )
     conn.commit()
     return novo_uuid
+
+
+@_com_lock_sincronizacao
+def alterar_cliente(cliente_id, nome, unidade=""):
+    """Altera nome e unidade do cliente com esse uuid. Retorna False se ele não
+    existe mais (ex.: removido em outra máquina). Levanta ValueError se o nome
+    ficar vazio ou igual ao de outro cliente ativo (com a mesma unidade).
+
+    Os registros de entrada/saída já feitos continuam com o nome antigo: eles
+    guardam o texto do cliente como estava no momento do lançamento."""
+    ensure_files()
+    nome = (nome or "").strip()
+    unidade = (unidade or "").strip()
+    if not nome:
+        raise ValueError("Informe o nome do cliente.")
+    conn = db.get_connection()
+    chave = _chave_cliente(nome, unidade)
+    duplicado = any(
+        _chave_cliente(r["nome"], r["unidade"]) == chave
+        for r in conn.execute("SELECT nome, unidade FROM clientes WHERE deletado = 0 AND uuid != ?", (cliente_id,))
+    )
+    if duplicado:
+        raise ValueError("Já existe outro cliente com esse nome e essa unidade.")
+    cursor = conn.execute(
+        "UPDATE clientes SET nome = ?, unidade = ?, atualizado_em = ? WHERE uuid = ? AND deletado = 0",
+        (nome, unidade, _timestamp_atual(), cliente_id),
+    )
+    conn.commit()
+    return cursor.rowcount > 0
 
 
 @_com_lock_sincronizacao
