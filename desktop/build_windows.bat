@@ -27,7 +27,7 @@ if errorlevel 1 (
     echo.
     echo ERRO: falha ao gerar o executavel. Veja a mensagem acima.
     echo Se o erro mencionar um arquivo .dll faltando de tcl/tk
-    echo (ex: tcl90.dll, tk90.dll), veja o arquivo docs\DEPLOY-desktop.md
+    echo ^(ex: tcl90.dll, tk90.dll^), veja o arquivo docs\DEPLOY-desktop.md
     echo na secao "Solucao de problemas".
     pause
     exit /b 1
