@@ -645,19 +645,24 @@ def excluir_movimentos(movimentos, usuario):
 
 
 def calcular_quantidades_reais():
-    """Quantidade atual em estoque por produto: soma das entradas menos soma das saídas."""
+    """Quantidade atual em estoque por produto: soma das entradas menos soma das saídas.
+
+    Só entram os produtos cadastrados hoje (ativos e que não são caixas — as
+    caixas viram pacotes do produto relacionado ao serem lançadas), com o nome
+    do cadastro. Registros antigos de um produto removido não aparecem, nem
+    quando o código dele foi reaproveitado para outro produto (ex.: um "TESTE"
+    lançado com o código que depois virou uma caixa).
+    """
+    produtos = {p["codigo_barras"]: p for p in listar_produtos() if p["e_caixa"] != "sim"}
     saldo = {}
-    for item in listar_entradas():
-        codigo = item["codigo_barras"]
-        registro = saldo.setdefault(codigo, {"nome": item["nome"], "quantidade": 0})
-        registro["quantidade"] += int(item["quantidade"])
-    for item in listar_saidas():
-        codigo = item["codigo_barras"]
-        registro = saldo.setdefault(codigo, {"nome": item["nome"], "quantidade": 0})
-        registro["quantidade"] -= int(item["quantidade"])
+    for itens, sinal in ((listar_entradas(), 1), (listar_saidas(), -1)):
+        for item in itens:
+            codigo = item["codigo_barras"]
+            if codigo in produtos:
+                saldo[codigo] = saldo.get(codigo, 0) + sinal * int(item["quantidade"])
     resultado = [
-        {"codigo_barras": codigo, "nome": dados["nome"], "quantidade": dados["quantidade"]}
-        for codigo, dados in saldo.items()
+        {"codigo_barras": codigo, "nome": produtos[codigo]["nome"], "quantidade": quantidade}
+        for codigo, quantidade in saldo.items()
     ]
     resultado.sort(key=lambda r: r["nome"].lower())
     return resultado
